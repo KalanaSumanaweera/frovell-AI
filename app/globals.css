@@ -1,0 +1,221 @@
+@import "tailwindcss";
+
+:root {
+  --ink: #0A0A0B;
+  --ink-2: #141416;
+  --ink-3: #1E1E22;
+  --ink-4: #2A2A30;
+  --mid: #4A4A54;
+  --silver: #8A8A98;
+  --pearl: #C8C8D4;
+  --mist: #E8E8EE;
+  --snow: #F4F4F8;
+  --white: #FAFAFA;
+  --accent: #1E7A8A;
+  --accent-dim: rgba(30, 122, 138, 0.14);
+  --glass-d: rgba(255, 255, 255, 0.05);
+  --glass-d-b: rgba(255, 255, 255, 0.10);
+  --glass-l: rgba(0, 0, 0, 0.04);
+  --glass-l-b: rgba(0, 0, 0, 0.09);
+  --radius: 14px;
+  --transition: 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+
+  --font-serif: 'Cormorant Garamond', Georgia, serif;
+  --font-sans: 'Outfit', Inter, sans-serif;
+
+  /* Default Dark Theme variables */
+  --bg: var(--ink);
+  --bg-2: var(--ink-2);
+  --bg-3: var(--ink-3);
+  --bg-card: var(--ink-3);
+  --text-1: var(--white);
+  --text-2: var(--pearl);
+  --text-3: var(--silver);
+  --border: rgba(255, 255, 255, 0.08);
+  --glass: var(--glass-d);
+  --glass-b: var(--glass-d-b);
+}
+
+:root[data-theme="light"] {
+  --bg: var(--white);
+  --bg-2: var(--snow);
+  --bg-3: var(--mist);
+  --bg-card: #ffffff;
+  --text-1: var(--ink);
+  --text-2: var(--mid);
+  --text-3: var(--silver);
+  --border: rgba(0, 0, 0, 0.07);
+  --glass: var(--glass-l);
+  --glass-b: var(--glass-l-b);
+}
+
+@theme {
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-ink-4: var(--ink-4);
+  --color-mid: var(--mid);
+  --color-silver: var(--silver);
+  --color-pearl: var(--pearl);
+  --color-mist: var(--mist);
+  --color-snow: var(--snow);
+  --color-white: var(--white);
+  --color-accent: var(--accent);
+  --color-accent-dim: var(--accent-dim);
+  --color-glass-d: var(--glass-d);
+  --color-glass-d-b: var(--glass-d-b);
+  --color-glass-l: var(--glass-l);
+  --color-glass-l-b: var(--glass-l-b);
+
+  --color-bg-main: var(--bg);
+  --color-bg-secondary: var(--bg-2);
+  --color-bg-tertiary: var(--bg-3);
+  --color-bg-card: var(--bg-card);
+  --color-text-main: var(--text-1);
+  --color-text-secondary: var(--text-2);
+  --color-text-muted: var(--text-3);
+  --color-border-custom: var(--border);
+
+  --font-serif: var(--font-serif);
+  --font-sans: var(--font-sans);
+}
+
+@layer base {
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+  }
+}
+
+body {
+  background: var(--bg);
+  color: var(--text-1);
+  font-family: var(--font-sans);
+  transition: background-color var(--transition), color var(--transition), border-color var(--transition);
+  overflow-x: hidden;
+}
+
+/* Custom Scrollbar */
+::-webkit-scrollbar {
+  width: 3px;
+  height: 3px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--accent);
+  border-radius: 50px;
+}
+
+/* Typography Helpers */
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
+  font-family: var(--font-serif);
+  font-weight: 400;
+  letter-spacing: -0.01em;
+}
+
+/* Overline Labels */
+.overline-label {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.20em;
+  color: var(--accent);
+  font-weight: 500;
+  font-family: var(--font-sans);
+}
+
+/* Pill Buttons */
+.btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50px;
+  padding: 14px 28px;
+  letter-spacing: 0.06em;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--white);
+  background: linear-gradient(135deg, #1E7A8A, #0E566A);
+  box-shadow: 0 4px 14px rgba(30, 122, 138, 0.4);
+  transition: opacity var(--transition), transform var(--transition), box-shadow var(--transition);
+  cursor: pointer;
+  border: none;
+  font-family: var(--font-sans);
+  text-transform: uppercase;
+  text-decoration: none;
+}
+
+.btn-primary:hover {
+  opacity: 0.95;
+  transform: translateY(-1px);
+  box-shadow: 0 6px 20px rgba(30, 122, 138, 0.55);
+}
+
+.btn-primary:active {
+  transform: translateY(0);
+}
+
+.btn-glass {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50px;
+  padding: 14px 28px;
+  letter-spacing: 0.06em;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-2);
+  background: var(--glass);
+  border: 1px solid var(--border);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  transition: all var(--transition);
+  cursor: pointer;
+  font-family: var(--font-sans);
+  text-transform: uppercase;
+  text-decoration: none;
+}
+
+.btn-glass:hover {
+  border-color: var(--accent);
+  color: var(--white);
+  background: var(--accent-dim);
+  box-shadow: 0 0 15px rgba(30, 122, 138, 0.25);
+}
+
+/* Premium Card */
+.premium-card {
+  border-radius: var(--radius);
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: 0 4px 30px rgba(0, 0, 0, 0.1);
+  transition: color var(--transition), border-color var(--transition), background-color var(--transition), box-shadow var(--transition);
+}
+
+/* Micro-animations */
+@keyframes fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(15px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-up {
+  animation: fade-up 0.8s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
