@@ -41,6 +41,7 @@ const CATEGORIES = [
 
 export default function KnowledgeBasePage() {
     const [items, setItems] = useState<KnowledgeItem[]>([]);
+    const [tenantId, setTenantId] = useState<string | null>(null);
     const [loading, setLoading] = useState(true);
     const [activeCategory, setActiveCategory] = useState<string>('all');
     const [error, setError] = useState<string | null>(null);
@@ -58,8 +59,23 @@ export default function KnowledgeBasePage() {
     const [submitting, setSubmitting] = useState(false);
 
     useEffect(() => {
-        fetchItems();
+        const init = async () => {
+            await fetchTenant();
+            await fetchItems();
+        };
+        init();
     }, []);
+
+    const fetchTenant = async () => {
+        try {
+            const { data } = await supabase.from('tenant_users').select('tenant_id').maybeSingle();
+            if (data?.tenant_id) {
+                setTenantId(data.tenant_id);
+            }
+        } catch (e) {
+            console.error('Error fetching tenant role mapping:', e);
+        }
+    };
 
     const fetchItems = async () => {
         setLoading(true);
@@ -114,7 +130,7 @@ export default function KnowledgeBasePage() {
         setError(null);
         setSuccess(null);
 
-        const payload = {
+        const payload: any = {
             category: formCategory,
             title: formTitle,
             content: formContent,
@@ -136,6 +152,10 @@ export default function KnowledgeBasePage() {
                 setSuccess('Knowledge item updated successfully.');
             } else {
                 // Add Item
+                if (!tenantId) {
+                    throw new Error('Tenant user identification missing. Please sign in again.');
+                }
+                payload.tenant_id = tenantId;
                 const { error: dbError } = await supabase
                     .from('knowledge_items')
                     .insert([payload]);
@@ -239,8 +259,8 @@ export default function KnowledgeBasePage() {
                 <button
                     onClick={() => setActiveCategory('all')}
                     className={`px-4 py-2 rounded-full text-[11px] uppercase tracking-wider font-semibold transition ${activeCategory === 'all'
-                            ? 'bg-[var(--accent)] text-white'
-                            : 'bg-[var(--glass)] hover:bg-[var(--glass-b)] text-[var(--text-2)] hover:text-white border border-[var(--border)]'
+                        ? 'bg-[var(--accent)] text-white'
+                        : 'bg-[var(--glass)] hover:bg-[var(--glass-b)] text-[var(--text-2)] hover:text-white border border-[var(--border)]'
                         }`}
                 >
                     All Items ({items.length})
@@ -253,8 +273,8 @@ export default function KnowledgeBasePage() {
                             key={cat.value}
                             onClick={() => setActiveCategory(cat.value)}
                             className={`flex items-center gap-2 px-4 py-2 rounded-full text-[11px] uppercase tracking-wider font-semibold transition ${activeCategory === cat.value
-                                    ? 'bg-[var(--accent)] text-white'
-                                    : 'bg-[var(--glass)] hover:bg-[var(--glass-b)] text-[var(--text-2)] hover:text-white border border-[var(--border)]'
+                                ? 'bg-[var(--accent)] text-white'
+                                : 'bg-[var(--glass)] hover:bg-[var(--glass-b)] text-[var(--text-2)] hover:text-white border border-[var(--border)]'
                                 }`}
                         >
                             <Icon size={12} />
@@ -313,8 +333,8 @@ export default function KnowledgeBasePage() {
                                                 <button
                                                     onClick={() => toggleActiveStatus(item)}
                                                     className={`flex items-center gap-1 transition ${item.is_active
-                                                            ? 'text-emerald-400 hover:text-emerald-500'
-                                                            : 'text-zinc-650 hover:text-white'
+                                                        ? 'text-emerald-400 hover:text-emerald-500'
+                                                        : 'text-zinc-650 hover:text-white'
                                                         }`}
                                                     title={item.is_active ? 'Mark inactive' : 'Mark active'}
                                                 >

@@ -1,223 +1,274 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { supabase } from '@/lib/supabase';
+import { createClient } from '@supabase/supabase-js';
 import { getAIResponse, ChatMessage } from '@/lib/ai/getAIResponse';
+import { buildSystemPrompt } from '@/lib/ai/buildSystemPrompt';
+
+// Create a Supabase admin client to run background tasks with service role permissions
+const supabaseAdmin = createClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL || '',
+    process.env.SUPABASE_SERVICE_ROLE_KEY || ''
+);
+
+// Phone number normalization helper
+function normalizePhone(phone: string): string {
+    let cleaned = phone.replace(/[^0-9+]/g, '');
+    if (cleaned.startsWith('07') && cleaned.length === 10) {
+        cleaned = '+94' + cleaned.substring(1);
+    } else if (cleaned.startsWith('7') && cleaned.length === 9) {
+        cleaned = '+94' + cleaned;
+    } else if (cleaned.startsWith('947') && cleaned.length === 11) {
+        cleaned = '+' + cleaned;
+    }
+    return cleaned;
+}
 
 export async function POST(req: NextRequest) {
     try {
-        const { conversationId, message, source } = await req.json();
+        const { slug, message, visitorToken, source } = await req.json();
 
+        if (!slug) {
+            return NextResponse.json({ error: 'Tenant business slug is required.' }, { status: 400 });
+        }
         if (!message || typeof message !== 'string') {
             return NextResponse.json({ error: 'Message content is required.' }, { status: 400 });
         }
-
-        // 1. Resolve or Create Conversation
-        let activeConversationId = conversationId;
-        if (!activeConversationId) {
-            const { data: convData, error: convError } = await supabase
-                .from('conversations')
-                .insert([{ source: source || 'website', status: 'active' }])
-                .select('id')
-                .single();
-
-            if (convError) throw convError;
-            activeConversationId = convData.id;
+        if (!visitorToken) {
+            return NextResponse.json({ error: 'Visitor token tracker is required.' }, { status: 400 });
         }
 
-        // Double check that conversation exists
-        const { data: checkConv } = await supabase
-            .from('conversations')
-            .select('id')
-            .eq('id', activeConversationId)
+        // 1. Resolve Tenant Info
+        const { data: tenant, error: tenantErr } = await supabaseAdmin
+            .from('tenants')
+            .select('id, business_name, status, slug')
+            .eq('slug', slug.toLowerCase().trim())
             .single();
 
-        if (!checkConv) {
-            const { data: convData, error: convError } = await supabase
-                .from('conversations')
-                .insert([{ id: activeConversationId || undefined, source: source || 'website', status: 'active' }])
-                .select('id')
-                .single();
-            if (convError) throw convError;
-            activeConversationId = convData.id;
+        if (tenantErr || !tenant) {
+            return NextResponse.json({ error: 'Workspace business slug not found.' }, { status: 404 });
         }
 
-        // 2. Save User Message to Database
-        const { error: userMsgError } = await supabase
+        if (tenant.status !== 'active') {
+            return NextResponse.json({
+                error: `This chat service is currently ${tenant.status === 'suspended' ? 'suspended' : 'inactive'}. Please contact support.`
+            }, { status: 403 });
+        }
+
+        const tenantId = tenant.id;
+
+        // 2. Resolve or Create Conversation
+        // Look back up to 24 hours ago for an active conversation containing this visitor token and tenant
+        const timeLimit = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+
+        let { data: conversation, error: convFetchErr } = await supabaseAdmin
+            .from('conversations')
+            .select('id, context_ref')
+            .eq('tenant_id', tenantId)
+            .eq('visitor_token', visitorToken)
+            .eq('status', 'active')
+            .gt('started_at', timeLimit)
+            .order('started_at', { ascending: false })
+            .limit(1)
+            .maybeSingle();
+
+        let conversationId = conversation?.id;
+        let contextRef = conversation?.context_ref || null;
+
+        if (!conversationId) {
+            const { data: newConv, error: convCreateErr } = await supabaseAdmin
+                .from('conversations')
+                .insert({
+                    tenant_id: tenantId,
+                    visitor_token: visitorToken,
+                    source: source || 'website',
+                    status: 'active'
+                })
+                .select('id, context_ref')
+                .single();
+
+            if (convCreateErr || !newConv) {
+                throw new Error(`Failed to initialize chatting logs: ${convCreateErr?.message}`);
+            }
+            conversationId = newConv.id;
+            contextRef = newConv.context_ref || null;
+        }
+
+        // 3. Save User Input to messages Table
+        const { error: userMsgErr } = await supabaseAdmin
             .from('messages')
-            .insert([{ conversation_id: activeConversationId, role: 'user', content: message }]);
+            .insert({
+                conversation_id: conversationId,
+                role: 'user',
+                content: message
+            });
 
-        if (userMsgError) throw userMsgError;
+        if (userMsgErr) throw userMsgErr;
 
-        // 3. Fetch Bot settings
-        const { data: botSettings, error: settingsError } = await supabase
+        // 4. Resolve Lead Context (if any)
+        // Check if there is already a captured lead for this tenant & visitor token
+        const { data: existingLead } = await supabaseAdmin
+            .from('leads')
+            .select('name, phone, email, interest')
+            .eq('tenant_id', tenantId)
+            .eq('visitor_token', visitorToken)
+            .maybeSingle();
+
+        // 5. Gather Bot Settings and Knowledge Items
+        const { data: botSettings } = await supabaseAdmin
             .from('bot_settings')
             .select('*')
-            .eq('id', '00000000-0000-0000-0000-000000000000')
-            .single();
+            .eq('tenant_id', tenantId)
+            .maybeSingle();
 
-        if (settingsError) throw settingsError;
+        const activeSettings = botSettings || {
+            bot_name: 'Frovell AI',
+            persona_name: 'Vela',
+            greeting_message: 'Hi there! How can I help you today? 😊',
+            system_prompt_instructions: 'You are a professional Frovell assistant.'
+        };
 
-        // 4. Fetch Active Knowledge Items
-        const { data: knowledgeItems, error: kbError } = await supabase
+        const { data: knowledgeItems } = await supabaseAdmin
             .from('knowledge_items')
             .select('category, title, content, price')
+            .eq('tenant_id', tenantId)
             .eq('is_active', true);
 
-        if (kbError) throw kbError;
+        // 6. Build the Persona-based prompt
+        const systemPrompt = buildSystemPrompt(activeSettings, knowledgeItems || [], existingLead, contextRef);
 
-        // 5. Construct System Prompt
-        let knowledgeBlock = `=========================================\n`;
-        knowledgeBlock += `FROVELL BUSINESS KNOWLEDGE BASE:\n`;
-        knowledgeBlock += `=========================================\n`;
-
-        const categories = ['service', 'product', 'faq', 'process', 'contact', 'policy'];
-        categories.forEach((cat) => {
-            const items = (knowledgeItems || []).filter((item) => item.category === cat);
-            if (items.length > 0) {
-                knowledgeBlock += `\nCATEGORY: ${cat.toUpperCase()}\n`;
-                items.forEach((item) => {
-                    knowledgeBlock += `  - ITEM: ${item.title}\n`;
-                    if (item.price) {
-                        knowledgeBlock += `    PRICE/PRICING: ${item.price}\n`;
-                    }
-                    knowledgeBlock += `    DETAILS: ${item.content}\n\n`;
-                });
-            }
-        });
-
-        const multilingualInstructions = `
-=========================================
-LANGUAGE & COMMUNICATION STYLE:
-=========================================
-Always respond in the same language and style the user writes in.
-- If they write in Sinhala script, reply in Sinhala.
-- If they write in Tamil, reply in Tamil.
-- If they write in English, reply in English.
-- If they write in Singlish (Sinhala words typed in English letters, e.g. "price eka kiyada?"), reply naturally in the same Singlish style — do not switch to formal English or formal Sinhala script unless the user does.
-Keep responses natural and conversational, never sounding like a literal translation.
-If unsure of the user's preferred language, default to a friendly mix similar to how Sri Lankan businesses naturally chat with customers.
-`;
-
-        const leadCaptureInstructions = `
-=========================================
-CRITICAL INSTRUCTIONS FOR LEAD CAPTURING:
-=========================================
-Frovell services can be purchased/retained or discussed via free consultations.
-If the visitor shows buying intent, inquires how to book, asks for pricing quotes, or displays project specifications:
-You must naturally ask them for:
-1. Their Full Name
-2. Their Contact details (WhatsApp Phone number or Email Address)
-3. Their Specific Interest (e.g. SEO Campaign, Accounting software, Technical audit)
-
-If you successfullly gather their particulars (even just Name + Contact info), you MUST construct a hidden XML lead tag at the VERY END of your final reply.
-Format the XML EXACTLY as shown below:
-<lead_captured>
-  <name>Customer Name</name>
-  <contact>Customer Contact details (Phone or Email)</contact>
-  <interest>Brief description of client interest</interest>
-  <notes>Contextual notes about their inquiry (e.g. they want custom ecommerce site, budget LKR 100k)</notes>
-</lead_captured>
-
-Rule: Do NOT output the XML tag until you have BOTH the Name and Contact detail.
-Rule: Do NOT tell the visitor you are formatting an XML block. Keep this completely hidden inside your raw output.
-Rule: Be warm, highly editorial, concise, and do not make up any Frovell facts not in the Knowledge Base above. If you don't know, suggest they talk to a human consultant.
-`;
-
-        const systemPrompt = `${botSettings.system_prompt_instructions}\n\n${multilingualInstructions}\n\n${knowledgeBlock}\n\n${leadCaptureInstructions}`;
-
-        // 6. Fetch previous chat history
-        const { data: dbHistory, error: historyError } = await supabase
+        // 7. Pull recent dialogue history
+        const { data: chatLogs } = await supabaseAdmin
             .from('messages')
             .select('role, content')
-            .eq('conversation_id', activeConversationId)
+            .eq('conversation_id', conversationId)
             .order('created_at', { ascending: true })
             .limit(20);
 
-        if (historyError) throw historyError;
-
-        // Convert history to standard ChatMessage format
-        const messageHistory: ChatMessage[] = (dbHistory || [])
-            .filter((msg) => msg.role === 'user' || msg.role === 'assistant')
-            .map((msg) => ({
-                role: msg.role as 'user' | 'assistant',
-                content: msg.content,
+        const history: ChatMessage[] = (chatLogs || [])
+            .filter(log => log.role === 'user' || log.role === 'assistant')
+            .map(log => ({
+                role: log.role as 'user' | 'assistant',
+                content: log.content
             }));
 
-        // If history empty due to sync delay, seed with current message
-        if (messageHistory.length === 0) {
-            messageHistory.push({ role: 'user', content: message });
+        // If history sync had minor lag, ensure user's current message is present
+        if (history.length === 0) {
+            history.push({ role: 'user', content: message });
         }
 
-        // 7. Call AI via multi-provider fallback chain
-        const { reply: replyText, providerUsed } = await getAIResponse(systemPrompt, messageHistory);
+        // 8. Contact AI Fallback Stack
+        const { reply: rawReply, providerUsed } = await getAIResponse(systemPrompt, history);
 
-        // 8. Scan for Lead Capture Tag
-        let finalReplyText = replyText;
-        const leadMatch = replyText.match(/<lead_captured>([\s\S]*?)<\/lead_captured>/);
+        // 9. Scan for lead capture tags
+        let finalReply = rawReply;
+        const leadTagMatch = rawReply.match(/<lead_captured>([\s\S]*?)<\/lead_captured>/);
 
-        if (leadMatch) {
-            try {
-                const leadBlock = leadMatch[1];
-                const nameVal = leadBlock.match(/<name>([\s\S]*?)<\/name>/)?.[1]?.trim();
-                const contactVal = leadBlock.match(/<contact>([\s\S]*?)<\/contact>/)?.[1]?.trim();
-                const interestVal = leadBlock.match(/<interest>([\s\S]*?)<\/interest>/)?.[1]?.trim();
-                const notesVal = leadBlock.match(/<notes>([\s\S]*?)<\/notes>/)?.[1]?.trim();
+        if (leadTagMatch) {
+            const rawTagContent = leadTagMatch[1];
+            const nameVal = rawTagContent.match(/<name>([\s\S]*?)<\/name>/)?.[1]?.trim();
+            const contactVal = rawTagContent.match(/<contact>([\s\S]*?)<\/contact>/)?.[1]?.trim();
+            const interestVal = rawTagContent.match(/<interest>([\s\S]*?)<\/interest>/)?.[1]?.trim();
+            const notesVal = rawTagContent.match(/<notes>([\s\S]*?)<\/notes>/)?.[1]?.trim();
 
-                if (nameVal && contactVal) {
-                    const parsedLead = {
-                        conversation_id: activeConversationId,
-                        name: nameVal,
-                        contact: contactVal,
-                        interest: interestVal || 'Unspecified',
-                        notes: notesVal || '',
-                        status: 'new',
-                    };
+            if (nameVal && contactVal) {
+                const isEmail = contactVal.includes('@');
+                const cleanPhone = isEmail ? null : normalizePhone(contactVal);
+                const cleanEmail = isEmail ? contactVal.toLowerCase().trim() : null;
 
-                    const { data: leadData, error: leadError } = await supabase
-                        .from('leads')
-                        .insert([parsedLead])
-                        .select('id')
-                        .single();
+                const leadPayload: any = {
+                    tenant_id: tenantId,
+                    name: nameVal,
+                    notes: notesVal || '',
+                    interest: interestVal || 'Unspecified',
+                    status: 'new',
+                    visitor_token: visitorToken,
+                    updated_at: new Date().toISOString()
+                };
 
-                    if (leadError) throw leadError;
+                if (cleanPhone) leadPayload.phone = cleanPhone;
+                if (cleanEmail) leadPayload.email = cleanEmail;
 
-                    if (leadData) {
+                try {
+                    let leadResultId: string | null = null;
+
+                    if (cleanPhone) {
+                        // Upsert on UNIQUE conflict (tenant_id, phone)
+                        const { data: upsData, error: upsErr } = await supabaseAdmin
+                            .from('leads')
+                            .upsert(leadPayload, { onConflict: 'tenant_id,phone' })
+                            .select('id')
+                            .single();
+
+                        if (upsErr) throw upsErr;
+                        if (upsData) leadResultId = upsData.id;
+                    } else if (cleanEmail) {
+                        // Find by email if exists, else insert
+                        const { data: searchEmail } = await supabaseAdmin
+                            .from('leads')
+                            .select('id')
+                            .eq('tenant_id', tenantId)
+                            .eq('email', cleanEmail)
+                            .maybeSingle();
+
+                        if (searchEmail) {
+                            const { data: updData, error: updErr } = await supabaseAdmin
+                                .from('leads')
+                                .update(leadPayload)
+                                .eq('id', searchEmail.id)
+                                .select('id')
+                                .single();
+                            if (updErr) throw updErr;
+                            if (updData) leadResultId = updData.id;
+                        } else {
+                            const { data: insData, error: insErr } = await supabaseAdmin
+                                .from('leads')
+                                .insert(leadPayload)
+                                .select('id')
+                                .single();
+                            if (insErr) throw insErr;
+                            if (insData) leadResultId = insData.id;
+                        }
+                    }
+
+                    // Trigger notification trigger API route
+                    if (leadResultId) {
                         const protocol = req.headers.get('x-forwarded-proto') || 'http';
                         const host = req.headers.get('host') || 'localhost:3000';
                         const notifyUrl = `${protocol}://${host}/api/leads/notify`;
+
                         fetch(notifyUrl, {
                             method: 'POST',
                             headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ leadId: leadData.id }),
-                        }).catch((err) => console.error('Failed to trigger email notification:', err));
+                            body: JSON.stringify({ leadId: leadResultId })
+                        }).catch(e => console.error('Enotify triggering failed:', e));
                     }
+                } catch (leadError) {
+                    console.error('[AI Fallback] Failed to store/upsert captured lead in DB:', leadError);
                 }
-            } catch (leadParseErr) {
-                console.error('Lead parsing/insert failed:', leadParseErr);
             }
 
-            finalReplyText = replyText.replace(/<lead_captured>([\s\S]*?)<\/lead_captured>/, '').trim();
+            // Strip the XML tag block from final customer-facing reply
+            finalReply = rawReply.replace(/<lead_captured>([\s\S]*?)<\/lead_captured>/, '').trim();
         }
 
-        // 9. Save Assistant Response to Database (with provider tracking)
-        const { error: assistantMsgError } = await supabase
+        // 10. Record Assistant Response to messages Table
+        const { error: assistantMsgErr } = await supabaseAdmin
             .from('messages')
-            .insert([{
-                conversation_id: activeConversationId,
+            .insert({
+                conversation_id: conversationId,
                 role: 'assistant',
-                content: finalReplyText,
-                provider_used: providerUsed,
-            }]);
+                content: finalReply,
+                provider_used: providerUsed
+            });
 
-        if (assistantMsgError) throw assistantMsgError;
+        if (assistantMsgErr) throw assistantMsgErr;
 
-        // 10. Return response
         return NextResponse.json({
-            conversationId: activeConversationId,
-            reply: finalReplyText,
-            providerUsed,
+            conversationId,
+            reply: finalReply,
+            providerUsed
         });
     } catch (err: any) {
-        console.error('Chat API Error:', err);
-        return NextResponse.json({ error: err.message || 'Server error' }, { status: 500 });
+        console.error('[Chat API Error]:', err);
+        return NextResponse.json({ error: err.message || 'Internal server error.' }, { status: 500 });
     }
 }

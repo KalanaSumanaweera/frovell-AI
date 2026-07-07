@@ -11,7 +11,8 @@ import {
     Users,
     LogOut,
     Menu,
-    X
+    X,
+    HardDrive
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import ThemeToggle from '@/components/ThemeToggle';
@@ -22,6 +23,7 @@ const navItems = [
     { href: '/dashboard/settings', label: 'Bot Settings', icon: Settings },
     { href: '/dashboard/conversations', label: 'Conversations', icon: MessageSquare },
     { href: '/dashboard/leads', label: 'Captured Leads', icon: Users },
+    { href: '/dashboard/files', label: 'Files Browser', icon: HardDrive },
 ];
 
 export default function DashboardLayout({
@@ -42,6 +44,20 @@ export default function DashboardLayout({
                 // If not logged in, redirect to login page
                 router.push('/dashboard/login');
             } else {
+                // Check onboarding status
+                const { data: mapping } = await supabase
+                    .from('tenant_users')
+                    .select('tenant_id, tenants(onboarding_complete)')
+                    .eq('user_id', session.user.id)
+                    .single();
+
+                if (mapping) {
+                    const tInfo = mapping.tenants as any;
+                    if (tInfo && !tInfo.onboarding_complete && pathname !== '/dashboard/onboarding') {
+                        router.push('/dashboard/onboarding');
+                        return;
+                    }
+                }
                 setLoading(false);
             }
         };
@@ -60,15 +76,15 @@ export default function DashboardLayout({
         return () => {
             subscription.unsubscribe();
         };
-    }, [router]);
+    }, [router, pathname]);
 
     const handleSignOut = async () => {
         await supabase.auth.signOut();
         router.push('/dashboard/login');
     };
 
-    // If we are on the login page itself, don't show the dashboard shell
-    if (pathname === '/dashboard/login') {
+    // If we are on the login or onboarding page itself, don't show the dashboard shell
+    if (pathname === '/dashboard/login' || pathname === '/dashboard/onboarding') {
         return <>{children}</>;
     }
 

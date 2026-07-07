@@ -2,7 +2,21 @@
 
 import React, { useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabase';
-import { Download, RefreshCw, Mail, Phone, Calendar, Tag, Check, Award, Compass } from 'lucide-react';
+import {
+    Download,
+    RefreshCw,
+    Mail,
+    Phone,
+    Calendar,
+    Tag,
+    Check,
+    Award,
+    Compass,
+    Eye,
+    X,
+    FileText,
+    MessageSquare
+} from 'lucide-react';
 
 interface Lead {
     id: string;
@@ -11,7 +25,7 @@ interface Lead {
     contact: string;
     interest: string | null;
     notes: string | null;
-    status: 'new' | 'contacted' | 'converted';
+    status: 'new' | 'contacted' | 'converted' | 'lost';
     created_at: string;
 }
 
@@ -21,9 +35,22 @@ export default function LeadsPage() {
     const [errorHeader, setErrorHeader] = useState<string | null>(null);
     const [updatingId, setUpdatingId] = useState<string | null>(null);
 
+    // Detail Modal states
+    const [selectedLead, setSelectedLead] = useState<Lead | null>(null);
+    const [mappedConvs, setMappedConvs] = useState<string[]>([]);
+    const [loadingConvs, setLoadingConvs] = useState(false);
+
     useEffect(() => {
         fetchLeads();
     }, []);
+
+    useEffect(() => {
+        if (selectedLead) {
+            fetchMappedConversations(selectedLead.id);
+        } else {
+            setMappedConvs([]);
+        }
+    }, [selectedLead]);
 
     const fetchLeads = async () => {
         setLoading(true);
@@ -35,12 +62,35 @@ export default function LeadsPage() {
                 .order('created_at', { ascending: false });
 
             if (error) throw error;
-            setLeads(data || []);
+
+            // Map contact from email or phone to fix undefined TypeError
+            const mapped = (data || []).map((lead: any) => ({
+                ...lead,
+                contact: lead.email || lead.phone || 'No contact info'
+            }));
+            setLeads(mapped);
         } catch (err: any) {
             console.error(err);
             setErrorHeader('Failed to fetch captured leads.');
         } finally {
             setLoading(false);
+        }
+    };
+
+    const fetchMappedConversations = async (leadId: string) => {
+        setLoadingConvs(true);
+        try {
+            const { data, error } = await supabase
+                .from('lead_conversations')
+                .select('conversation_id')
+                .eq('lead_id', leadId);
+
+            if (error) throw error;
+            setMappedConvs((data || []).map(d => d.conversation_id));
+        } catch (err) {
+            console.error('Failed to get lead conversations:', err);
+        } finally {
+            setLoadingConvs(false);
         }
     };
 
@@ -57,6 +107,9 @@ export default function LeadsPage() {
 
             // Update local state
             setLeads(prev => prev.map(lead => lead.id === id ? { ...lead, status: newStatus } : lead));
+            if (selectedLead && selectedLead.id === id) {
+                setSelectedLead(prev => prev ? { ...prev, status: newStatus } : null);
+            }
         } catch (err: any) {
             console.error(err);
             setErrorHeader('Failed to update lead status.');
@@ -109,7 +162,7 @@ export default function LeadsPage() {
     };
 
     return (
-        <div className="space-y-6">
+        <div className="space-y-6 relative">
             {/* Header Panel */}
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
                 <div>
@@ -122,7 +175,7 @@ export default function LeadsPage() {
                 <div className="flex items-center gap-2">
                     <button
                         onClick={fetchLeads}
-                        className="btn-glass flex items-center gap-2 py-2 px-4 text-[10px]"
+                        className="btn-glass flex items-center gap-2 py-2 px-4 text-[10px] uppercase font-semibold tracking-wider"
                         title="Sync Leads"
                     >
                         <RefreshCw size={12} />
@@ -132,7 +185,7 @@ export default function LeadsPage() {
                     <button
                         onClick={handleExportCSV}
                         disabled={leads.length === 0}
-                        className="btn-primary flex items-center gap-2 py-2 px-5 text-[10px] disabled:opacity-40"
+                        className="btn-primary flex items-center gap-2 py-2 px-5 text-[10px] disabled:opacity-40 uppercase font-semibold tracking-wider"
                     >
                         <Download size={12} />
                         Export CSV
@@ -170,6 +223,7 @@ export default function LeadsPage() {
                                     <th className="px-6 py-4">Notes</th>
                                     <th className="px-6 py-4">Date Captured</th>
                                     <th className="px-6 py-4 text-center">Status</th>
+                                    <th className="px-6 py-4 text-center">Action</th>
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-[var(--border)] text-[var(--text-2)]">
@@ -220,23 +274,137 @@ export default function LeadsPage() {
                                                     value={lead.status}
                                                     disabled={updatingId === lead.id}
                                                     onChange={(e) => handleUpdateStatus(lead.id, e.target.value as Lead['status'])}
-                                                    className={`px-3 py-1.5 rounded border text-[10px] font-semibold uppercase tracking-wider focus:outline-none transition ${lead.status === 'new'
-                                                            ? 'bg-[var(--accent-dim)] text-white border-[var(--accent)]'
-                                                            : lead.status === 'contacted'
-                                                                ? 'bg-[var(--bg-2)] text-[var(--text-2)] border-[var(--border)]'
-                                                                : 'bg-emerald-950/20 text-emerald-300 border-emerald-500/35'
+                                                    className={`px-3 py-1.5 rounded border text-[10px] font-semibold uppercase tracking-wider focus:outline-none transition ${lead.status === 'new' ? 'bg-[var(--accent-dim)] text-white border-[var(--accent)]' :
+                                                        lead.status === 'contacted' ? 'bg-[var(--bg-2)] text-[var(--text-2)] border-[var(--border)]' :
+                                                            lead.status === 'converted' ? 'bg-emerald-950/20 text-emerald-350 border-emerald-500/35' :
+                                                                'bg-red-950/20 text-red-300 border-red-500/35'
                                                         }`}
                                                 >
                                                     <option value="new">New</option>
                                                     <option value="contacted">Contacted</option>
                                                     <option value="converted">Converted</option>
+                                                    <option value="lost">Lost</option>
                                                 </select>
                                             </div>
+                                        </td>
+
+                                        {/* Action: Open Modal */}
+                                        <td className="px-6 py-4 text-center">
+                                            <button
+                                                onClick={() => setSelectedLead(lead)}
+                                                className="btn-glass p-2 inline-flex items-center justify-center text-zinc-550 hover:text-white"
+                                                title="View detailed lead logs"
+                                            >
+                                                <Eye className="w-4 h-4" />
+                                            </button>
                                         </td>
                                     </tr>
                                 ))}
                             </tbody>
                         </table>
+                    </div>
+                </div>
+            )}
+
+            {/* Expanded Lead Details slide-over modal */}
+            {selectedLead && (
+                <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-end animate-fade-in">
+                    <div className="w-full max-w-[500px] h-full bg-[#0F1012] border-l border-zinc-900 p-8 flex flex-col justify-between shadow-2xl relative">
+                        <button
+                            onClick={() => setSelectedLead(null)}
+                            className="absolute top-6 right-6 text-zinc-500 hover:text-white transition p-2 bg-zinc-950 border border-zinc-900 rounded-lg"
+                        >
+                            <X className="w-4 h-4" />
+                        </button>
+
+                        <div className="space-y-6 flex-1 overflow-y-auto pr-1">
+                            <div>
+                                <span className="overline-label">Lead Details</span>
+                                <h3 className="font-serif text-xl italic text-white mt-1">{selectedLead.name}</h3>
+                            </div>
+
+                            <div className="space-y-4 font-sans text-xs">
+                                <div className="p-4 rounded-lg bg-zinc-950 border border-zinc-900 grid grid-cols-2 gap-4">
+                                    <div>
+                                        <span className="block text-[8px] uppercase tracking-wider text-zinc-500 font-bold mb-0.5">Contact Method</span>
+                                        <span className="font-mono text-white select-all">{selectedLead.contact}</span>
+                                    </div>
+                                    <div>
+                                        <span className="block text-[8px] uppercase tracking-wider text-zinc-500 font-bold mb-0.5">Captured At</span>
+                                        <span className="text-zinc-350">{formatDate(selectedLead.created_at)}</span>
+                                    </div>
+                                </div>
+
+                                <div className="space-y-1">
+                                    <label className="block text-[9px] uppercase tracking-wider text-zinc-400 font-bold">Interest Area Tag</label>
+                                    <span className="inline-flex items-center gap-1 uppercase text-[9px] tracking-wider text-[var(--accent)] bg-[var(--accent-dim)] px-2 py-1 rounded font-medium border border-[var(--accent)]/15">
+                                        <Tag size={10} />
+                                        {selectedLead.interest || 'General Consultation'}
+                                    </span>
+                                </div>
+
+                                <div className="space-y-1">
+                                    <label className="block text-[9px] uppercase tracking-wider text-zinc-400 font-bold">Lead Pipeline Status</label>
+                                    <select
+                                        value={selectedLead.status}
+                                        onChange={(e) => handleUpdateStatus(selectedLead.id, e.target.value as Lead['status'])}
+                                        className={`w-full px-4.5 py-3 rounded-lg border text-xs font-semibold focus:outline-none transition ${selectedLead.status === 'new' ? 'bg-[var(--accent-dim)] text-white border-[var(--accent)]' :
+                                            selectedLead.status === 'contacted' ? 'bg-zinc-950 text-zinc-350 border-zinc-900' :
+                                                selectedLead.status === 'converted' ? 'bg-emerald-950/20 text-emerald-450 border-emerald-500/35' :
+                                                    'bg-red-950/20 text-red-400 border-red-500/35'
+                                            }`}
+                                    >
+                                        <option value="new">New Lead</option>
+                                        <option value="contacted">Contacted / In Discussion</option>
+                                        <option value="converted">Converted Client</option>
+                                        <option value="lost">Lost / Archived</option>
+                                    </select>
+                                </div>
+
+                                <div className="space-y-1">
+                                    <label className="block text-[9px] uppercase tracking-wider text-zinc-400 font-bold">Captured Details & Notes</label>
+                                    <div className="p-4 rounded bg-zinc-950 border border-zinc-900 text-zinc-350 leading-relaxed font-mono whitespace-pre-wrap">
+                                        {selectedLead.notes || 'No contextual details parsed by AI.'}
+                                    </div>
+                                </div>
+
+                                {/* Mapped Conversations logs */}
+                                <div className="space-y-2">
+                                    <label className="block text-[9px] uppercase tracking-wider text-zinc-400 font-bold">Referenced Interaction Sessions</label>
+                                    {loadingConvs ? (
+                                        <p className="text-zinc-500 italic">Syncing session links...</p>
+                                    ) : mappedConvs.length === 0 ? (
+                                        <p className="text-zinc-550 italic">No associated conversation mappings found.</p>
+                                    ) : (
+                                        <div className="space-y-2">
+                                            {mappedConvs.map((convId) => (
+                                                <a
+                                                    key={convId}
+                                                    href={`/dashboard/conversations?id=${convId}`}
+                                                    onClick={() => setSelectedLead(null)}
+                                                    className="flex justify-between items-center p-3 rounded bg-zinc-950 border border-zinc-900 hover:border-[var(--accent)] transition duration-200"
+                                                >
+                                                    <span className="font-mono text-zinc-400">Thread: {convId.substring(0, 12)}...</span>
+                                                    <span className="text-[9px] uppercase tracking-wider font-semibold text-[var(--accent)] flex items-center gap-1">
+                                                        <MessageSquare className="w-3.5 h-3.5" />
+                                                        Audit
+                                                    </span>
+                                                </a>
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
+                            </div>
+                        </div>
+
+                        <div className="pt-6 border-t border-zinc-900 flex justify-end">
+                            <button
+                                onClick={() => setSelectedLead(null)}
+                                className="btn-glass py-2.5 px-6 uppercase font-semibold text-[10px] tracking-wider"
+                            >
+                                Close Details
+                            </button>
+                        </div>
                     </div>
                 </div>
             )}

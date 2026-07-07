@@ -1,8 +1,19 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import { supabase } from '@/lib/supabase';
-import { MessageSquare, Calendar, Smartphone, RefreshCw, Eye } from 'lucide-react';
+import {
+    MessageSquare,
+    Calendar,
+    Smartphone,
+    RefreshCw,
+    Send,
+    Paperclip,
+    Download,
+    FileText,
+    Image as ImageIcon,
+    Loader2
+} from 'lucide-react';
 
 interface Conversation {
     id: string;
@@ -18,6 +29,7 @@ interface Message {
     content: string;
     created_at: string;
     provider_used?: string | null;
+    has_attachment?: boolean;
 }
 
 export default function ConversationsPage() {
@@ -27,6 +39,15 @@ export default function ConversationsPage() {
     const [loadingList, setLoadingList] = useState(true);
     const [loadingMessages, setLoadingMessages] = useState(false);
     const [errorHeader, setErrorHeader] = useState<string | null>(null);
+
+    // Manual Agent reply states
+    const [replyText, setReplyText] = useState('');
+    const [sendingReply, setSendingReply] = useState(false);
+    const [uploading, setUploading] = useState(false);
+    const [uploadError, setUploadError] = useState<string | null>(null);
+
+    const fileInputRef = useRef<HTMLInputElement>(null);
+    const messagesEndRef = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
         fetchConversations();
@@ -39,6 +60,11 @@ export default function ConversationsPage() {
             setMessages([]);
         }
     }, [selectedConvId]);
+
+    // Autoscroll
+    useEffect(() => {
+        messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }, [messages, sendingReply, uploading]);
 
     const fetchConversations = async () => {
         setLoadingList(true);
@@ -96,6 +122,114 @@ export default function ConversationsPage() {
         }
     };
 
+    // Send direct manual reply from Dashboard
+    const handleSendManualReply = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!replyText.trim() || sendingReply || !selectedConvId) return;
+
+        const textOutput = replyText;
+        setReplyText('');
+        setSendingReply(true);
+
+        try {
+            const { data: userMsg, error: userMsgErr } = await supabase
+                .from('messages')
+                .insert({
+                    conversation_id: selectedConvId,
+                    role: 'assistant',
+                    content: textOutput,
+                    provider_used: 'admin' // Marked as manual admin reply
+                })
+                .select('*')
+                .single();
+
+            if (userMsgErr || !userMsg) throw userMsgErr;
+
+            setMessages(prev => [...prev, userMsg]);
+
+            // Reload message counts on sidebar lists
+            setConversations(prev => prev.map(c => c.id === selectedConvId ? { ...c, message_count: (c.message_count || 0) + 1 } : c));
+        } catch (err: any) {
+            console.error(err);
+            setErrorHeader(err.message || 'Failed to send manual agent reply.');
+        } finally {
+            setSendingReply(false);
+        }
+    };
+
+    // Upload attachment from Dashboard
+    const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+        const file = e.target.files?.[0];
+        if (!file || !selectedConvId) return;
+
+        setUploading(true);
+        setUploadError(null);
+
+        try {
+            // 1. Get upload signed URL
+            const sigRes = await fetch('/api/attachments/upload-url', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    fileName: file.name,
+                    fileType: file.type,
+                    fileSize: file.size,
+                    conversationId: selectedConvId,
+                    uploader: 'admin'
+                })
+            });
+
+            if (!sigRes.ok) {
+                const errData = await sigRes.json();
+                throw new Error(errData.error || 'Failed to request upload signature URL.');
+            }
+
+            const sigData = await sigRes.json();
+            const { signedUrl, storagePath } = sigData;
+
+            // 2. Put file to Supabase storage URL
+            const uploadRes = await fetch(signedUrl, {
+                method: 'PUT',
+                body: file,
+                headers: {
+                    'Content-Type': file.type
+                }
+            });
+
+            if (!uploadRes.ok) {
+                throw new Error('Supabase Storage PUT transaction failed.');
+            }
+
+            // 3. Confirm upload
+            const confRes = await fetch('/api/attachments/confirm', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    conversationId: selectedConvId,
+                    storagePath,
+                    fileName: file.name,
+                    fileType: file.type,
+                    fileSize: file.size,
+                    uploader: 'admin' // dashboard uploader is admin
+                })
+            });
+
+            if (!confRes.ok) throw new Error('Failed to confirm upload registration.');
+
+            const confData = await confRes.json();
+            const confirmedMsg = confData.message;
+
+            setMessages(prev => [...prev, confirmedMsg]);
+            setConversations(prev => prev.map(c => c.id === selectedConvId ? { ...c, message_count: (c.message_count || 0) + 1 } : c));
+        } catch (err: any) {
+            console.error(err);
+            setUploadError(err.message || 'File upload failed.');
+        } finally {
+            setUploading(false);
+            if (fileInputRef.current) fileInputRef.current.value = '';
+        }
+    };
+
     const formatDate = (dateStr: string) => {
         const d = new Date(dateStr);
         return d.toLocaleString('en-US', {
@@ -106,6 +240,37 @@ export default function ConversationsPage() {
         });
     };
 
+    // Render helper for attachment bubbles
+    const renderAttachmentBubble = (content: string) => {
+        const isImg = content.match(/\.(jpg|jpeg|png|gif|webp)/i) || content.includes('image/');
+        return (
+            <div className="flex flex-col gap-2 rounded bg-zinc-950/40 p-2.5 max-w-sm border border-[var(--border)] overflow-hidden">
+                {isImg ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={content} alt="Attachment" className="max-h-60 w-auto object-contain rounded" />
+                ) : (
+                    <div className="flex items-center gap-3">
+                        <FileText className="w-8 h-8 text-[var(--accent)]" />
+                        <div className="flex-1 truncate max-w-[200px]">
+                            <p className="font-semibold text-white truncate text-[11px]">Attachment Document</p>
+                            <p className="text-[9px] text-zinc-500 font-mono">Uploaded</p>
+                        </div>
+                    </div>
+                )}
+                <a
+                    href={content}
+                    download
+                    target="_blank"
+                    rel="noreferrer"
+                    className="mt-1 flex items-center justify-center gap-1.5 py-1.5 rounded bg-[var(--accent)] text-white text-[9px] uppercase tracking-wider font-semibold hover:opacity-90 transition font-mono"
+                >
+                    <Download className="w-3.5 h-3.5" />
+                    Open file
+                </a>
+            </div>
+        );
+    };
+
     return (
         <div className="space-y-6">
             {/* Header */}
@@ -113,12 +278,12 @@ export default function ConversationsPage() {
                 <div>
                     <p className="overline-label">Interaction Log</p>
                     <p className="text-[var(--text-3)] text-xs mt-1">
-                        Monitor and audit active and completed chat dialogue records.
+                        Monitor, audit, and directly reply manually to active customer dialogue streams.
                     </p>
                 </div>
                 <button
                     onClick={fetchConversations}
-                    className="btn-glass flex items-center gap-2 py-2 px-4 text-[10px]"
+                    className="btn-glass flex items-center gap-2 py-2 px-4 text-[10px] uppercase font-semibold tracking-wider"
                     title="Refresh list"
                 >
                     <RefreshCw size={12} />
@@ -134,18 +299,18 @@ export default function ConversationsPage() {
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch font-sans text-xs">
                 {/* Left Side: Conversations List */}
-                <div className="lg:col-span-4 flex flex-col h-[600px] premium-card overflow-hidden">
-                    <div className="p-4 border-b border-[var(--border)] bg-[var(--bg-2)] uppercase text-[10px] tracking-[0.14em] text-[var(--text-3)] font-semibold select-none">
-                        Conversations ({conversations.length})
+                <div className="lg:col-span-4 flex flex-col h-[650px] premium-card overflow-hidden">
+                    <div className="p-4 border-b border-[var(--border)] bg-[var(--bg-2)] uppercase text-[10px] tracking-[0.14em] text-[var(--text-3)] font-semibold select-none flex justify-between items-center">
+                        <span>Conversations ({conversations.length})</span>
                     </div>
 
                     <div className="flex-1 overflow-y-auto divide-y divide-[var(--border)]">
                         {loadingList ? (
-                            <div className="p-10 text-center text-text-secondary select-none flex justify-center items-center">
+                            <div className="p-10 text-center text-zinc-500 select-none flex justify-center items-center">
                                 <SpinnerSmall />
                             </div>
                         ) : conversations.length === 0 ? (
-                            <div className="p-10 text-center text-text-secondary">
+                            <div className="p-10 text-center text-zinc-500">
                                 No active conversations logged yet.
                             </div>
                         ) : (
@@ -182,12 +347,12 @@ export default function ConversationsPage() {
                 </div>
 
                 {/* Right Side: Message Thread Thread View */}
-                <div className="lg:col-span-8 flex flex-col h-[600px] premium-card overflow-hidden bg-[var(--bg-card)]">
+                <div className="lg:col-span-8 flex flex-col h-[650px] premium-card overflow-hidden bg-[var(--bg-card)]">
                     {!selectedConvId ? (
-                        <div className="flex-1 flex flex-col items-center justify-center text-text-secondary p-8 select-none">
+                        <div className="flex-1 flex flex-col items-center justify-center text-zinc-500 p-8 select-none">
                             <MessageSquare size={36} className="text-[var(--text-3)] mb-3 opacity-30" />
-                            <p className="font-serif italic text-sm">No Conversation Selected</p>
-                            <p className="text-[10px] text-text-muted mt-1">Select a conversation from the left side logs to view the message details.</p>
+                            <p className="font-serif italic text-sm text-[var(--text-2)]">No Conversation Selected</p>
+                            <p className="text-[10px] text-zinc-500 mt-1">Select a conversation from the left side logs to audit the message details.</p>
                         </div>
                     ) : (
                         <>
@@ -195,9 +360,9 @@ export default function ConversationsPage() {
                             <div className="p-4 border-b border-[var(--border)] bg-[var(--bg-2)] flex justify-between items-center select-none">
                                 <div>
                                     <span className="block font-medium text-[var(--text-1)] text-xs">
-                                        Thread Viewer
+                                        Thread Log Auditor
                                     </span>
-                                    <span className="font-mono text-[9px] text-[var(--text-3)]">
+                                    <span className="font-mono text-[9px] text-[var(--text-3)] select-text">
                                         id: {selectedConvId}
                                     </span>
                                 </div>
@@ -213,11 +378,11 @@ export default function ConversationsPage() {
                             {/* Messages Body */}
                             <div className="flex-1 overflow-y-auto p-6 space-y-4 bg-[var(--bg)]">
                                 {loadingMessages ? (
-                                    <div className="h-full flex items-center justify-center text-text-secondary">
+                                    <div className="h-full flex items-center justify-center text-zinc-500">
                                         <SpinnerSmall />
                                     </div>
                                 ) : messages.length === 0 ? (
-                                    <div className="h-full flex items-center justify-center text-text-secondary italic">
+                                    <div className="h-full flex items-center justify-center text-zinc-500 italic">
                                         This conversation has no message log items.
                                     </div>
                                 ) : (
@@ -230,31 +395,93 @@ export default function ConversationsPage() {
                                                     }`}
                                             >
                                                 <div className="flex items-center gap-2 mb-1 text-[8px] uppercase tracking-wider text-[var(--text-3)] select-none flex-wrap">
-                                                    <span>{isAssistant ? 'Frovell AI' : 'User'}</span>
+                                                    <span>{isAssistant ? (msg.provider_used === 'admin' ? 'Agent Support (You)' : 'AI Representative') : 'Visitor'}</span>
                                                     <span>•</span>
                                                     <span>{formatDate(msg.created_at)}</span>
                                                     {isAssistant && msg.provider_used && (
-                                                        <span className={`px-1.5 py-0.5 rounded text-[7px] font-bold uppercase tracking-widest ${msg.provider_used === 'gemini' ? 'bg-teal-900/60 text-teal-300 border border-teal-700/50' :
-                                                                msg.provider_used === 'deepseek' ? 'bg-violet-900/60 text-violet-300 border border-violet-700/50' :
-                                                                    msg.provider_used === 'claude' ? 'bg-amber-900/60 text-amber-300 border border-amber-700/50' :
-                                                                        'bg-red-900/60 text-red-300 border border-red-700/50'
+                                                        <span className={`px-1.5 py-0.5 rounded text-[7px] font-bold uppercase tracking-widest ${msg.provider_used === 'gemini' ? 'bg-teal-950/60 text-teal-400 border border-teal-500/20' :
+                                                            msg.provider_used === 'deepseek' ? 'bg-violet-950/60 text-violet-400 border border-violet-500/20' :
+                                                                msg.provider_used === 'claude' ? 'bg-amber-950/60 text-amber-400 border border-amber-500/20' :
+                                                                    msg.provider_used === 'admin' ? 'bg-emerald-950/60 text-emerald-450 border border-emerald-500/20' :
+                                                                        'bg-red-950/60 text-red-400 border border-red-500/20'
                                                             }`}>
                                                             {msg.provider_used}
                                                         </span>
                                                     )}
                                                 </div>
-                                                <div
-                                                    className={`rounded-lg px-4 py-2.5 text-xs leading-relaxed whitespace-pre-wrap ${isAssistant
-                                                        ? 'bg-[var(--bg-card)] border border-[var(--border)] text-[var(--text-2)]'
-                                                        : 'bg-[var(--accent-dim)] border border-[var(--accent)] text-white'
-                                                        }`}
-                                                >
-                                                    {msg.content}
+                                                <div>
+                                                    {msg.has_attachment ? (
+                                                        renderAttachmentBubble(msg.content)
+                                                    ) : (
+                                                        <div
+                                                            className={`rounded-lg px-4 py-2.5 text-xs leading-relaxed whitespace-pre-wrap ${isAssistant
+                                                                ? 'bg-[var(--bg-card)] border border-[var(--border)] text-[var(--text-2)]'
+                                                                : 'bg-[var(--accent-dim)] border border-[var(--border)] text-white'
+                                                                }`}
+                                                        >
+                                                            {msg.content}
+                                                        </div>
+                                                    )}
                                                 </div>
                                             </div>
                                         );
                                     })
                                 )}
+
+                                {uploading && (
+                                    <div className="flex flex-col items-start max-w-[80%] animate-pulse">
+                                        <div className="text-[8px] uppercase font-bold text-zinc-500 mb-1">Agent (You)</div>
+                                        <div className="rounded-lg px-4 py-2.5 bg-zinc-950 border border-zinc-900 text-zinc-400 text-xs flex items-center gap-2">
+                                            <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent)]" />
+                                            Uploading manual agent attachment...
+                                        </div>
+                                    </div>
+                                )}
+                                <div ref={messagesEndRef} />
+                            </div>
+
+                            {/* Direct manual response footer input */}
+                            <div className="p-4 border-t border-[var(--border)] bg-[var(--bg-2)] flex flex-col gap-2">
+                                {uploadError && (
+                                    <p className="text-[10px] text-red-400 font-semibold">{uploadError}</p>
+                                )}
+                                <form onSubmit={handleSendManualReply} className="flex gap-2 items-center">
+                                    <input
+                                        type="file"
+                                        ref={fileInputRef}
+                                        onChange={handleFileUpload}
+                                        className="hidden"
+                                        accept=".png,.jpg,.jpeg,.pdf,.csv,.txt"
+                                    />
+
+                                    <button
+                                        type="button"
+                                        disabled={sendingReply || uploading}
+                                        onClick={() => fileInputRef.current?.click()}
+                                        className="btn-glass p-2.5 flex items-center justify-center text-zinc-450 hover:text-white"
+                                        title="Send file attachment"
+                                    >
+                                        <Paperclip className="w-4 h-4" />
+                                    </button>
+
+                                    <input
+                                        type="text"
+                                        value={replyText}
+                                        onChange={(e) => setReplyText(e.target.value)}
+                                        disabled={sendingReply || uploading}
+                                        placeholder="Send a manual agent reply directly..."
+                                        className="flex-1 px-4 py-2.5 bg-[var(--bg)] border border-[var(--border)] text-white placeholder-zinc-500 rounded focus:border-[var(--accent)] focus:outline-none transition leading-none text-xs"
+                                    />
+
+                                    <button
+                                        type="submit"
+                                        disabled={!replyText.trim() || sendingReply || uploading}
+                                        className="btn-primary py-2.5 px-5 flex items-center gap-1.5 uppercase font-semibold text-[10px] tracking-wide"
+                                    >
+                                        <Send className="w-3.5 h-3.5" />
+                                        Send
+                                    </button>
+                                </form>
                             </div>
                         </>
                     )}
