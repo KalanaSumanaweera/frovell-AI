@@ -94,12 +94,38 @@ export default function TenantPublicChat() {
 
             setTenant(tenantData);
 
-            // Resolve bot settings for this tenant
-            const { data: settingsData } = await supabase
-                .from('bot_settings')
-                .select('bot_name, persona_name, greeting_message, primary_color')
-                .eq('tenant_id', tenantData.id)
-                .maybeSingle();
+            // Resolve visitor token UUID from localStorage early for parallelization
+            const tokenKey = `frovell-visitor-${tenantData.slug}-token`;
+            let token = localStorage.getItem(tokenKey);
+            if (!token) {
+                token = crypto.randomUUID();
+                localStorage.setItem(tokenKey, token);
+            }
+            setVisitorToken(token);
+
+            const timeLimit = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+
+            // Run bot settings query AND resumable conversation lookup in parallel!
+            const [settingsRes, conversationRes] = await Promise.all([
+                supabase
+                    .from('bot_settings')
+                    .select('bot_name, persona_name, greeting_message, primary_color')
+                    .eq('tenant_id', tenantData.id)
+                    .maybeSingle(),
+                supabase
+                    .from('conversations')
+                    .select('id, context_greeting, context_ref')
+                    .eq('tenant_id', tenantData.id)
+                    .eq('visitor_token', token)
+                    .eq('status', 'active')
+                    .gt('started_at', timeLimit)
+                    .order('started_at', { ascending: false })
+                    .limit(1)
+                    .maybeSingle()
+            ]);
+
+            const settingsData = settingsRes.data;
+            const activeConv = conversationRes.data;
 
             const defaultSettings: BotSettings = {
                 bot_name: 'Frovell AI',
@@ -108,19 +134,22 @@ export default function TenantPublicChat() {
                 primary_color: '#1E7A8A',
             };
 
-            if (settingsData) {
-                setBotSettings({
-                    bot_name: settingsData.bot_name || defaultSettings.bot_name,
-                    persona_name: settingsData.persona_name || defaultSettings.persona_name,
-                    greeting_message: settingsData.greeting_message || defaultSettings.greeting_message,
-                    primary_color: settingsData.primary_color || defaultSettings.primary_color,
-                });
-            } else {
-                setBotSettings(defaultSettings);
-            }
+            const resolvedBotSettings: BotSettings = settingsData ? {
+                bot_name: settingsData.bot_name || defaultSettings.bot_name,
+                persona_name: settingsData.persona_name || defaultSettings.persona_name,
+                greeting_message: settingsData.greeting_message || defaultSettings.greeting_message,
+                primary_color: settingsData.primary_color || defaultSettings.primary_color,
+            } : defaultSettings;
+
+            setBotSettings(resolvedBotSettings);
 
             // Sync visitor token & conversation state
-            initializeChatSession(tenantData, settingsData?.greeting_message || defaultSettings.greeting_message);
+            await initializeChatSession(
+                tenantData,
+                resolvedBotSettings.greeting_message,
+                token,
+                activeConv
+            );
 
         } catch (e: any) {
             console.error(e);
@@ -130,32 +159,15 @@ export default function TenantPublicChat() {
         }
     };
 
-    const initializeChatSession = async (tenantData: Tenant, defaultGreeting: string) => {
-        // Resolve visitor token UUID from localStorage
-        const tokenKey = `frovell-visitor-${tenantData.slug}-token`;
-        let token = localStorage.getItem(tokenKey);
-        if (!token) {
-            token = crypto.randomUUID();
-            localStorage.setItem(tokenKey, token);
-        }
-        setVisitorToken(token);
-
+    const initializeChatSession = async (
+        tenantData: Tenant,
+        defaultGreeting: string,
+        token: string,
+        activeConv: any
+    ) => {
         // Read query parameter contextRef client-side (Step 1)
         const contextRefRaw = searchParams.get('about') || searchParams.get('ref') || searchParams.get('context') || '';
         const contextRef = decodeURIComponent(contextRefRaw).trim().slice(0, 200) || null;
-
-        // Check if there is an active conversation session for this tenant within last 24h
-        const timeLimit = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-        const { data: activeConv } = await supabase
-            .from('conversations')
-            .select('id, context_greeting, context_ref')
-            .eq('tenant_id', tenantData.id)
-            .eq('visitor_token', token)
-            .eq('status', 'active')
-            .gt('started_at', timeLimit)
-            .order('started_at', { ascending: false })
-            .limit(1)
-            .maybeSingle();
 
         if (activeConv) {
             // Resumable conversation found! Load its messages and ignore the context parameter
@@ -282,6 +294,7 @@ export default function TenantPublicChat() {
                     slug: tenant.slug,
                     message: userText,
                     visitorToken,
+                    conversationId: conversationId || undefined,
                     source
                 })
             });

@@ -24,7 +24,7 @@ function normalizePhone(phone: string): string {
 
 export async function POST(req: NextRequest) {
     try {
-        const { slug, message, visitorToken, source } = await req.json();
+        const { slug, message, visitorToken, conversationId: bodyConversationId, source } = await req.json();
 
         if (!slug) {
             return NextResponse.json({ error: 'Tenant business slug is required.' }, { status: 400 });
@@ -56,22 +56,26 @@ export async function POST(req: NextRequest) {
         const tenantId = tenant.id;
 
         // 2. Resolve or Create Conversation
-        // Look back up to 24 hours ago for an active conversation containing this visitor token and tenant
-        const timeLimit = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+        let conversationId = bodyConversationId;
+        let contextRef: string | null = null;
 
-        let { data: conversation, error: convFetchErr } = await supabaseAdmin
-            .from('conversations')
-            .select('id, context_ref')
-            .eq('tenant_id', tenantId)
-            .eq('visitor_token', visitorToken)
-            .eq('status', 'active')
-            .gt('started_at', timeLimit)
-            .order('started_at', { ascending: false })
-            .limit(1)
-            .maybeSingle();
+        if (!conversationId) {
+            // Look back up to 24 hours ago for an active conversation containing this visitor token and tenant
+            const timeLimit = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+            const { data: conversation } = await supabaseAdmin
+                .from('conversations')
+                .select('id, context_ref')
+                .eq('tenant_id', tenantId)
+                .eq('visitor_token', visitorToken)
+                .eq('status', 'active')
+                .gt('started_at', timeLimit)
+                .order('started_at', { ascending: false })
+                .limit(1)
+                .maybeSingle();
 
-        let conversationId = conversation?.id;
-        let contextRef = conversation?.context_ref || null;
+            conversationId = conversation?.id;
+            contextRef = conversation?.context_ref || null;
+        }
 
         if (!conversationId) {
             const { data: newConv, error: convCreateErr } = await supabaseAdmin
@@ -103,21 +107,26 @@ export async function POST(req: NextRequest) {
 
         if (userMsgErr) throw userMsgErr;
 
-        // 4. Resolve Lead Context (if any)
-        // Check if there is already a captured lead for this tenant & visitor token
-        const { data: existingLead } = await supabaseAdmin
-            .from('leads')
-            .select('name, phone, email, interest')
-            .eq('tenant_id', tenantId)
-            .eq('visitor_token', visitorToken)
-            .maybeSingle();
+        // If contextRef is not yet resolved, we want to fetch it from conversations in parallel
+        const fetchContextRef = !contextRef && conversationId;
 
-        // 5. Gather Bot Settings and Knowledge Items
-        const { data: botSettings } = await supabaseAdmin
-            .from('bot_settings')
-            .select('*')
-            .eq('tenant_id', tenantId)
-            .maybeSingle();
+        // 4. Gather remaining properties in Parallel (existingLead, botSettings, knowledgeItems, chatLogs)
+        const [leadRes, settingsRes, kbRes, logsRes, convRes] = await Promise.all([
+            supabaseAdmin.from('leads').select('name, phone, email, interest').eq('tenant_id', tenantId).eq('visitor_token', visitorToken).maybeSingle(),
+            supabaseAdmin.from('bot_settings').select('*').eq('tenant_id', tenantId).maybeSingle(),
+            supabaseAdmin.from('knowledge_items').select('category, title, content, price').eq('tenant_id', tenantId).eq('is_active', true).limit(25),
+            supabaseAdmin.from('messages').select('role, content').eq('conversation_id', conversationId).order('created_at', { ascending: true }).limit(10),
+            fetchContextRef ? supabaseAdmin.from('conversations').select('context_ref').eq('id', conversationId).maybeSingle() : Promise.resolve({ data: null })
+        ]);
+
+        const existingLead = leadRes.data;
+        const botSettings = settingsRes.data;
+        const knowledgeItems = kbRes.data;
+        const chatLogs = logsRes.data;
+
+        if (fetchContextRef && convRes.data) {
+            contextRef = convRes.data.context_ref;
+        }
 
         const activeSettings = botSettings || {
             bot_name: 'Frovell AI',
@@ -126,22 +135,8 @@ export async function POST(req: NextRequest) {
             system_prompt_instructions: 'You are a professional Frovell assistant.'
         };
 
-        const { data: knowledgeItems } = await supabaseAdmin
-            .from('knowledge_items')
-            .select('category, title, content, price')
-            .eq('tenant_id', tenantId)
-            .eq('is_active', true);
-
-        // 6. Build the Persona-based prompt
+        // 5. Build the Persona-based prompt
         const systemPrompt = buildSystemPrompt(activeSettings, knowledgeItems || [], existingLead, contextRef);
-
-        // 7. Pull recent dialogue history
-        const { data: chatLogs } = await supabaseAdmin
-            .from('messages')
-            .select('role, content')
-            .eq('conversation_id', conversationId)
-            .order('created_at', { ascending: true })
-            .limit(20);
 
         const history: ChatMessage[] = (chatLogs || [])
             .filter(log => log.role === 'user' || log.role === 'assistant')
