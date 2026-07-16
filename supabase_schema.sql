@@ -92,7 +92,8 @@ CREATE TABLE messages (
   conversation_id  uuid REFERENCES conversations(id) ON DELETE CASCADE NOT NULL,
   role             text NOT NULL CHECK (role IN ('user','assistant')),
   content          text NOT NULL,
-  provider_used    text CHECK (provider_used IN ('gemini','deepseek','claude')),
+  provider_used    text CHECK (provider_used IN ('gemini','deepseek','claude','admin')),
+  model_used       text,
   has_attachment   boolean DEFAULT false,
   created_at       timestamptz DEFAULT now()
 );

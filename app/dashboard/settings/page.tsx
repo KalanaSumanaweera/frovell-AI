@@ -723,25 +723,25 @@ export default function BotSettingsPage() {
                     <div className="lg:col-span-5 space-y-6">
                         {/* QR Code Panel */}
                         <div className="premium-card p-6 flex flex-col items-center justify-center space-y-4 text-center select-none">
-                            <h3 className="font-serif text-lg italic text-white">Your Public Chat Interface</h3>
+                            <h3 className="font-serif text-lg italic text-white">Your Public Chat Interface Link</h3>
 
-                            <div className="p-3 bg-white rounded-lg inline-block border-[3px] border-[var(--border)] shadow-xl relative mt-2">
+                            {/* <div className="p-3 bg-white rounded-lg inline-block border-[3px] border-[var(--border)] shadow-xl relative mt-2">
                                 <canvas ref={canvasRef} />
-                            </div>
+                            </div> */}
 
-                            <p className="text-[10px] text-[var(--text-3)] leading-relaxed max-w-xs">
+                            {/* <p className="text-[10px] text-[var(--text-3)] leading-relaxed max-w-xs">
                                 Customers can scan this QR code to access your chatbot representative instantly from their mobile screens.
-                            </p>
+                            </p> */}
 
                             <div className="flex gap-2 w-full max-w-xs pt-2">
                                 <button onClick={copyLink} className="flex-1 btn-glass py-2.5 flex items-center justify-center gap-1.5 uppercase font-semibold text-[10px] tracking-wide">
                                     <Copy className="w-3.5 h-3.5" />
                                     {copied ? 'Copied' : 'Copy URL'}
                                 </button>
-                                <button onClick={downloadQR} className="flex-1 btn-primary py-2.5 flex items-center justify-center gap-1.5 uppercase font-semibold text-[10px] tracking-wide">
+                                {/* <button onClick={downloadQR} className="flex-1 btn-primary py-2.5 flex items-center justify-center gap-1.5 uppercase font-semibold text-[10px] tracking-wide">
                                     <Download className="w-3.5 h-3.5" />
                                     Download QR
-                                </button>
+                                </button> */}
                             </div>
                         </div>
 

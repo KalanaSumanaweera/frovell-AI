@@ -23,7 +23,7 @@ const navItems = [
     { href: '/dashboard/settings', label: 'Bot Settings', icon: Settings },
     { href: '/dashboard/conversations', label: 'Conversations', icon: MessageSquare },
     { href: '/dashboard/leads', label: 'Captured Leads', icon: Users },
-    { href: '/dashboard/files', label: 'Files Browser', icon: HardDrive },
+    // { href: '/dashboard/files', label: 'Files Browser', icon: HardDrive },
 ];
 
 export default function DashboardLayout({
@@ -104,7 +104,7 @@ export default function DashboardLayout({
     }
 
     return (
-        <div className="min-h-screen w-full flex bg-[var(--bg)] text-[var(--text-1)] select-none">
+        <div className="h-screen w-full flex bg-[var(--bg)] text-[var(--text-1)] select-none overflow-hidden">
             {/* Sidebar for Desktop */}
             <aside className="hidden md:flex flex-col w-[260px] border-r border-[var(--border)] bg-[var(--bg-2)] relative z-20">
                 <div className="h-16 flex items-center justify-between px-6 border-b border-[var(--border)]">
@@ -114,7 +114,7 @@ export default function DashboardLayout({
                 </div>
 
                 {/* Navigation list */}
-                <nav className="flex-1 px-4 py-8 space-y-2">
+                <nav className="flex-grow px-4 py-8 space-y-2 overflow-y-auto">
                     {navItems.map((item) => {
                         const Icon = item.icon;
                         const isActive = pathname === item.href;
@@ -166,7 +166,7 @@ export default function DashboardLayout({
                             </button>
                         </div>
 
-                        <nav className="flex-1 px-4 py-6 space-y-2">
+                        <nav className="flex-1 px-4 py-6 space-y-2 overflow-y-auto">
                             {navItems.map((item) => {
                                 const Icon = item.icon;
                                 const isActive = pathname === item.href;
@@ -202,7 +202,7 @@ export default function DashboardLayout({
             )}
 
             {/* Main Shell */}
-            <div className="flex-grow flex flex-col min-w-0">
+            <div className="flex-grow flex flex-col min-w-0 h-full overflow-hidden">
                 {/* Top bar header */}
                 <header className="h-16 flex items-center justify-between px-6 border-b border-[var(--border)] backdrop-blur-md bg-[var(--glass)] z-10">
                     <div className="flex items-center gap-3">
@@ -223,7 +223,7 @@ export default function DashboardLayout({
                 </header>
 
                 {/* Sub-layout Content Scroll Container */}
-                <main className="flex-grow overflow-y-auto p-8 md:p-10 bg-[var(--bg)]">
+                <main className="flex-1 overflow-y-auto p-6 md:p-8 bg-[var(--bg)]">
                     {children}
                 </main>
             </div>

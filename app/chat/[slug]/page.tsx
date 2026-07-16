@@ -16,6 +16,7 @@ import {
     RefreshCw
 } from 'lucide-react';
 import ThemeToggle from '@/components/ThemeToggle';
+import { renderFormattedText } from '@/lib/ui/renderFormattedText';
 
 interface Message {
     id: string;
@@ -486,8 +487,8 @@ export default function TenantPublicChat() {
 
     if (loadingTenant) {
         return (
-            <div className="flex-1 w-full bg-[#0A0A0B] text-zinc-400 flex flex-col items-center justify-center min-h-[100dvh] font-sans text-xs">
-                <Loader2 className="animate-spin text-[#1E7A8A] mb-2" size={24} />
+            <div className="flex-1 w-full bg-[var(--bg)] text-[var(--text-2)] flex flex-col items-center justify-center min-h-[100dvh] font-sans text-xs">
+                <Loader2 className="animate-spin text-[var(--accent)] mb-2" size={24} />
                 <span>Syncing Workspace parameters...</span>
             </div>
         );
@@ -495,10 +496,10 @@ export default function TenantPublicChat() {
 
     if (tenantError) {
         return (
-            <div className="flex-1 w-full bg-[#0A0A0B] text-zinc-400 flex flex-col items-center justify-center min-h-[100dvh] font-sans p-6 text-center text-xs">
+            <div className="flex-1 w-full bg-[var(--bg)] text-[var(--text-2)] flex flex-col items-center justify-center min-h-[100dvh] font-sans p-6 text-center text-xs">
                 <AlertCircle className="w-12 h-12 text-red-400/80 mb-4" />
-                <h1 className="font-serif italic text-lg text-white mb-2">{tenantError}</h1>
-                <p className="text-zinc-500 max-w-xs">Double check your link slug or speak with the platform administrator.</p>
+                <h1 className="font-serif italic text-lg text-[var(--text-1)] mb-2">{tenantError}</h1>
+                <p className="text-[var(--text-3)] max-w-xs">Double check your link slug or speak with the platform administrator.</p>
             </div>
         );
     }
@@ -506,7 +507,7 @@ export default function TenantPublicChat() {
     const primaryColor = botSettings?.primary_color || '#1E7A8A';
 
     return (
-        <div className="w-full h-[100dvh] bg-[#0A0A0B] text-zinc-300 flex flex-col items-center justify-center relative select-none">
+        <div className="w-full h-[100dvh] bg-[var(--bg)] text-[var(--text-2)] flex flex-col items-center justify-center relative select-none transition-colors duration-300">
             {/* Dynamic CSS variables injected for custom tenant colors */}
             <style>{`
                 :root {
@@ -516,9 +517,9 @@ export default function TenantPublicChat() {
                 }
             `}</style>
 
-            <div className="flex flex-col w-full max-w-[600px] h-full bg-[#0F1012] md:border border-zinc-900 md:shadow-2xl relative overflow-hidden md:rounded-t-2xl">
+            <div className="flex flex-col w-full max-w-[600px] h-full bg-[var(--bg-2)] md:border border-[var(--border)] md:shadow-2xl relative overflow-hidden md:rounded-t-2xl transition-colors duration-300">
                 {/* Header */}
-                <header className="flex items-center justify-between px-4 py-3 border-b border-zinc-900 bg-[#0F1012] z-10 select-none">
+                <header className="flex items-center justify-between px-4 py-3 border-b border-[var(--border)] bg-[var(--bg-2)] z-10 select-none transition-colors duration-300">
                     <div className="flex items-center gap-3">
                         <div
                             style={{ backgroundColor: primaryColor }}
@@ -527,10 +528,10 @@ export default function TenantPublicChat() {
                             {botSettings?.bot_name?.charAt(0) || 'F'}
                         </div>
                         <div>
-                            <h1 className="font-serif text-sm font-semibold tracking-wide text-white leading-none">
+                            <h1 className="font-serif text-sm font-semibold tracking-wide text-[var(--text-1)] leading-none">
                                 {botSettings?.bot_name}
                             </h1>
-                            <p className="font-sans text-[8px] uppercase tracking-wider text-zinc-500 font-semibold mt-0.5">
+                            <p className="font-sans text-[8px] uppercase tracking-wider text-[var(--text-3)] font-semibold mt-0.5">
                                 Ref: {tenant?.business_name}
                             </p>
                         </div>
@@ -540,7 +541,7 @@ export default function TenantPublicChat() {
                         {conversationId && (
                             <button
                                 onClick={clearSession}
-                                className="text-[9px] uppercase tracking-wider font-bold text-zinc-400 hover:text-white px-2.5 py-1 rounded bg-zinc-950 border border-zinc-900 transition"
+                                className="text-[9px] uppercase tracking-wider font-bold text-[var(--text-2)] hover:text-[var(--text-1)] px-2.5 py-1 rounded bg-[var(--bg-3)] border border-[var(--border)] transition"
                             >
                                 Clear Chat
                             </button>
@@ -558,7 +559,7 @@ export default function TenantPublicChat() {
                 )}
 
                 {/* Message display feed */}
-                <main className="flex-1 overflow-y-auto px-4 py-5 space-y-4 select-text">
+                <main className="flex-1 overflow-y-auto px-4 py-5 space-y-4 select-text flex flex-col w-full">
                     {messages.map((msg) => {
                         const isAssistant = msg.role === 'assistant';
                         return (
@@ -566,7 +567,7 @@ export default function TenantPublicChat() {
                                 key={msg.id}
                                 className={`flex flex-col max-w-[85%] ${isAssistant ? 'self-start' : 'self-end'} ${isAssistant ? 'items-start' : 'items-end'} animate-fade-in`}
                             >
-                                <span className="font-sans text-[8px] uppercase tracking-wider text-zinc-500 mb-1 select-none">
+                                <span className="font-sans text-[8px] uppercase tracking-wider text-[var(--text-3)] mb-1 select-none">
                                     {isAssistant ? botSettings?.bot_name : 'You'}
                                 </span>
                                 <div>
@@ -574,12 +575,12 @@ export default function TenantPublicChat() {
                                         renderAttachmentBubble(msg.content)
                                     ) : (
                                         <div
-                                            className={`rounded-xl px-4 py-2.5 text-xs leading-relaxed font-sans whitespace-pre-wrap ${isAssistant
-                                                ? 'bg-zinc-900/60 border border-zinc-800 text-zinc-350 shadow-sm'
-                                                : 'bg-[var(--accent-dim)] border border-[var(--accent-dim-border)] text-white'
+                                            className={`rounded-xl px-4 py-2.5 text-xs leading-relaxed font-sans ${isAssistant
+                                                ? 'bg-[var(--bg-3)] border border-[var(--border)] text-[var(--text-2)] shadow-sm'
+                                                : 'bg-[var(--accent-dim)] border border-[var(--accent-dim-border)] text-[var(--text-1)] shadow-sm'
                                                 }`}
                                         >
-                                            {msg.content}
+                                            {renderFormattedText(msg.content)}
                                         </div>
                                     )}
                                 </div>
@@ -590,8 +591,8 @@ export default function TenantPublicChat() {
                     {/* Loader/Typing and uploading states */}
                     {uploading && (
                         <div className="flex flex-col items-end max-w-[85%] self-end animate-pulse">
-                            <span className="font-sans text-[8px] uppercase tracking-wider text-zinc-500 mb-1">You</span>
-                            <div className="rounded-xl px-4 py-3 bg-zinc-950 border border-zinc-900 text-zinc-400 flex items-center gap-2 h-10 select-none">
+                            <span className="font-sans text-[8px] uppercase tracking-wider text-[var(--text-3)] mb-1">You</span>
+                            <div className="rounded-xl px-4 py-3 bg-[var(--bg-3)] border border-[var(--border)] text-[var(--text-2)] flex items-center gap-2 h-10 select-none">
                                 <Loader2 className="animate-spin w-3.5 h-3.5 text-[var(--accent)]" />
                                 <span>Uploading file attachment...</span>
                             </div>
@@ -600,10 +601,10 @@ export default function TenantPublicChat() {
 
                     {sending && (
                         <div className="flex flex-col items-start max-w-[85%] self-start animate-fade-in">
-                            <span className="font-sans text-[8px] uppercase tracking-wider text-zinc-500 mb-1">
+                            <span className="font-sans text-[8px] uppercase tracking-wider text-[var(--text-3)] mb-1">
                                 {botSettings?.bot_name}
                             </span>
-                            <div className="rounded-xl px-4 py-2.5 bg-zinc-900 border border-zinc-800 text-zinc-500 flex items-center gap-1.5 h-10 select-none">
+                            <div className="rounded-xl px-4 py-2.5 bg-[var(--bg-3)] border border-[var(--border)] text-[var(--text-2)] flex items-center gap-1.5 h-10 select-none">
                                 <div className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] animate-bounce [animation-delay:-0.3s]" />
                                 <div className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] animate-bounce [animation-delay:-0.15s]" />
                                 <div className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] animate-bounce" />
@@ -615,19 +616,19 @@ export default function TenantPublicChat() {
                 </main>
 
                 {/* Footer Input Bar */}
-                <footer className="px-4 py-4 border-t border-zinc-900 bg-[#0F1012]">
+                <footer className="px-4 py-4 border-t border-[var(--border)] bg-[var(--bg-2)] transition-colors duration-300">
                     <form onSubmit={handleSendMessage} className="flex items-center gap-2 w-full relative">
                         {/* Hidden file input */}
-                        <input
+                        {/* <input
                             type="file"
                             ref={fileInputRef}
                             onChange={handleFileUpload}
                             className="hidden"
                             accept=".png,.jpg,.jpeg,.pdf,.csv,.txt"
-                        />
+                        /> */}
 
                         {/* File attach trigger */}
-                        <button
+                        {/* <button
                             type="button"
                             disabled={sending || uploading}
                             onClick={() => fileInputRef.current?.click()}
@@ -635,7 +636,7 @@ export default function TenantPublicChat() {
                             className="w-11 h-11 rounded-xl bg-zinc-900 hover:bg-zinc-850 border border-zinc-800 flex items-center justify-center text-zinc-400 hover:text-white transition disabled:opacity-50"
                         >
                             <Paperclip size={16} />
-                        </button>
+                        </button> */}
 
                         <input
                             type="text"
@@ -643,8 +644,8 @@ export default function TenantPublicChat() {
                             value={inputValue}
                             disabled={sending || uploading}
                             onChange={(e) => setInputValue(e.target.value)}
-                            placeholder="Type a message or drop files..."
-                            className="flex-1 h-11 px-4 rounded-xl bg-zinc-900 border border-zinc-800 text-white placeholder-zinc-500 focus:border-[var(--accent)] focus:outline-none transition text-xs"
+                            placeholder="Type a message"
+                            className="flex-1 h-11 px-4 rounded-xl bg-[var(--bg-3)] border border-[var(--border)] text-[var(--text-1)] placeholder-[var(--text-3)] focus:border-[var(--accent)] focus:outline-none transition text-xs"
                         />
 
                         <button
@@ -658,7 +659,7 @@ export default function TenantPublicChat() {
                         </button>
                     </form>
 
-                    <p className="text-[8px] text-zinc-600 tracking-wider text-center mt-3 uppercase font-sans font-semibold mt-2.5">
+                    <p className="text-[8px] text-[var(--text-3)] tracking-wider text-center mt-3 uppercase font-sans font-semibold mt-2.5">
                         SECURE AI CUSTOMER CHANNEL • FROVELL PLATFORM
                     </p>
                 </footer>

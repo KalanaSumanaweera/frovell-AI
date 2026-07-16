@@ -156,7 +156,13 @@ export async function POST(req: NextRequest) {
         }
 
         // 8. Contact AI Fallback Stack
-        const { reply: rawReply, providerUsed } = await getAIResponse(systemPrompt, history);
+        const { reply: rawReply, providerUsed, modelUsed } = await getAIResponse(systemPrompt, history);
+
+        // Guard: Never save empty content to the database
+        if (!rawReply || rawReply.trim() === '') {
+            console.error('[Chat API] AI returned empty reply. Aborting message save.');
+            return NextResponse.json({ error: 'AI provider returned an empty response.' }, { status: 502 });
+        }
 
         // 9. Scan for lead capture tags
         let finalReply = rawReply;
@@ -247,7 +253,12 @@ export async function POST(req: NextRequest) {
             }
 
             // Strip the XML tag block from final customer-facing reply
-            finalReply = rawReply.replace(/<lead_captured>([\s\S]*?)<\/lead_captured>/, '').trim();
+            finalReply = rawReply.replace(/<lead_captured>[\s\S]*?<\/lead_captured>/, '').trim();
+
+            // Guard: if stripping XML leaves an empty string, use a safe default
+            if (!finalReply) {
+                finalReply = "Thank you! I've captured your details and our team will be in touch shortly.";
+            }
         }
 
         // 10. Record Assistant Response to messages Table
@@ -257,7 +268,8 @@ export async function POST(req: NextRequest) {
                 conversation_id: conversationId,
                 role: 'assistant',
                 content: finalReply,
-                provider_used: providerUsed
+                provider_used: providerUsed,
+                model_used: modelUsed
             });
 
         if (assistantMsgErr) throw assistantMsgErr;
@@ -265,7 +277,8 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({
             conversationId,
             reply: finalReply,
-            providerUsed
+            providerUsed,
+            modelUsed
         });
     } catch (err: any) {
         console.error('[Chat API Error]:', err);

@@ -115,11 +115,13 @@ Reply with ONLY the opening message. Nothing else.`;
         // 6. Call AI Multi-Provider Fallback Chain
         let aiGreeting = '';
         let aiProvider: string | undefined = undefined;
+        let aiModel: string | undefined = undefined;
 
         try {
-            const { reply, providerUsed } = await getAIResponse(systemPrompt, []);
+            const { reply, providerUsed, modelUsed } = await getAIResponse(systemPrompt, []);
             aiGreeting = reply?.trim() || '';
             aiProvider = providerUsed;
+            aiModel = modelUsed;
         } catch (aiErr) {
             console.error('Greeting AI generation failed, using standard fallback:', aiErr);
         }
@@ -140,7 +142,8 @@ Reply with ONLY the opening message. Nothing else.`;
                 conversation_id,
                 role: 'assistant',
                 content: finalGreeting,
-                provider_used: aiProvider || null
+                provider_used: aiProvider || null,
+                model_used: aiModel || null
             });
 
         // 9. Return result output

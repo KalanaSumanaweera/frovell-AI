@@ -58,226 +58,65 @@ function toStandardHistory(history: ChatMessage[]) {
 export async function getAIResponse(
     systemPrompt: string,
     messageHistory: ChatMessage[]
-): Promise<{ reply: string; providerUsed: string }> {
+): Promise<{ reply: string; providerUsed: string; modelUsed: string }> {
     const geminiApiKey = process.env.GEMINI_API_KEY || '';
     const deepseekApiKey = process.env.DEEPSEEK_API_KEY || '';
     const anthropicApiKey = process.env.ANTHROPIC_API_KEY || '';
 
-    // 1. Google Gemini (Primary)
+    // 1. Google Gemini Models Fallback List (Ordered by priority)
+    const GEMINI_MODELS = [
+        'gemini-3.5-flash',
+        'gemini-3.1-pro-preview',
+        'gemini-3.1-flash-lite',
+        'gemini-3-flash-preview',
+        'gemini-2.5-pro',
+        'gemini-2.5-flash',
+        'gemini-2.5-pro',
+        'gemini-2.5-flash-lite'
+    ];
+
     if (geminiApiKey && geminiApiKey !== 'your-gemini-key-here') {
-        try {
-            console.log(`[AI Fallback] Attempting Google Gemini (Model: gemini-2.0-flash)...`);
-            const geminiHistory = toGeminiHistory(messageHistory);
+        const geminiHistory = toGeminiHistory(messageHistory);
 
-            const response = await fetchWithTimeout(
-                `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent?key=${geminiApiKey}`,
-                {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        contents: geminiHistory,
-                        systemInstruction: {
-                            parts: [{ text: systemPrompt }]
-                        },
-                        generationConfig: {
-                            maxOutputTokens: 1500,
-                            temperature: 0.7,
-                        }
-                    })
-                },
-                TIMEOUT_MS
-            );
+        for (const modelId of GEMINI_MODELS) {
+            try {
+                console.log(`[AI Fallback] Attempting Google Gemini (Model: ${modelId})...`);
 
-            if (!response.ok) {
-                const errText = await response.text();
-                throw new Error(`HTTP Status ${response.status} - ${errText}`);
+                const response = await fetchWithTimeout(
+                    `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:generateContent?key=${geminiApiKey}`,
+                    {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            contents: geminiHistory,
+                            systemInstruction: {
+                                parts: [{ text: systemPrompt }]
+                            },
+                            generationConfig: {
+                                maxOutputTokens: 1500,
+                                temperature: 0.7,
+                            }
+                        })
+                    },
+                    TIMEOUT_MS
+                );
+
+                if (!response.ok) {
+                    const errText = await response.text();
+                    throw new Error(`HTTP Status ${response.status} - ${errText}`);
+                }
+
+                const data = await response.json();
+                const textReply = data.candidates?.[0]?.content?.parts?.[0]?.text;
+                if (textReply) {
+                    console.log(`[AI Fallback] Google Gemini (${modelId}) call succeeded!`);
+                    return { reply: textReply, providerUsed: 'gemini', modelUsed: modelId };
+                }
+                throw new Error('Gemini API returned empty candidate response content.');
+            } catch (geminiErr: any) {
+                console.error(`[AI Fallback] Gemini (${modelId}) call failed:`, geminiErr.message || geminiErr);
+                // Continue to next model in the fallback chain
             }
-
-            const data = await response.json();
-            const textReply = data.candidates?.[0]?.content?.parts?.[0]?.text;
-            if (textReply) {
-                console.log(`[AI Fallback] Google Gemini call succeeded!`);
-                return { reply: textReply, providerUsed: 'gemini' };
-            }
-            throw new Error('Gemini API returned empty candidate response content.');
-        } catch (geminiErr: any) {
-            console.error(`[AI Fallback] Gemini call failed:`, geminiErr.message || geminiErr);
-        }
-    } else {
-        console.warn(`[AI Fallback] Gemini API Key not configured or placeholder.`);
-    }
-
-    // 2. Google Gemini (secondary)
-    if (geminiApiKey && geminiApiKey !== 'your-gemini-key-here') {
-        try {
-            console.log(`[AI Fallback] Attempting Google Gemini (Model: gemini-3.1-flash-lite)...`);
-            const geminiHistory = toGeminiHistory(messageHistory);
-
-            const response = await fetchWithTimeout(
-                `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent?key=${geminiApiKey}`,
-                {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        contents: geminiHistory,
-                        systemInstruction: {
-                            parts: [{ text: systemPrompt }]
-                        },
-                        generationConfig: {
-                            maxOutputTokens: 1500,
-                            temperature: 0.7,
-                        }
-                    })
-                },
-                TIMEOUT_MS
-            );
-
-            if (!response.ok) {
-                const errText = await response.text();
-                throw new Error(`HTTP Status ${response.status} - ${errText}`);
-            }
-
-            const data = await response.json();
-            const textReply = data.candidates?.[0]?.content?.parts?.[0]?.text;
-            if (textReply) {
-                console.log(`[AI Fallback] Google Gemini call succeeded!`);
-                return { reply: textReply, providerUsed: 'gemini' };
-            }
-            throw new Error('Gemini API returned empty candidate response content.');
-        } catch (geminiErr: any) {
-            console.error(`[AI Fallback] Gemini call failed:`, geminiErr.message || geminiErr);
-        }
-    } else {
-        console.warn(`[AI Fallback] Gemini API Key not configured or placeholder.`);
-    }
-
-    // 3. Google Gemini (third)
-    if (geminiApiKey && geminiApiKey !== 'your-gemini-key-here') {
-        try {
-            console.log(`[AI Fallback] Attempting Google Gemini (Model: gemini-3.1-flash-live-preview)...`);
-            const geminiHistory = toGeminiHistory(messageHistory);
-
-            const response = await fetchWithTimeout(
-                `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-live-preview:generateContent?key=${geminiApiKey}`,
-                {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        contents: geminiHistory,
-                        systemInstruction: {
-                            parts: [{ text: systemPrompt }]
-                        },
-                        generationConfig: {
-                            maxOutputTokens: 1500,
-                            temperature: 0.7,
-                        }
-                    })
-                },
-                TIMEOUT_MS
-            );
-
-            if (!response.ok) {
-                const errText = await response.text();
-                throw new Error(`HTTP Status ${response.status} - ${errText}`);
-            }
-
-            const data = await response.json();
-            const textReply = data.candidates?.[0]?.content?.parts?.[0]?.text;
-            if (textReply) {
-                console.log(`[AI Fallback] Google Gemini call succeeded!`);
-                return { reply: textReply, providerUsed: 'gemini' };
-            }
-            throw new Error('Gemini API returned empty candidate response content.');
-        } catch (geminiErr: any) {
-            console.error(`[AI Fallback] Gemini call failed:`, geminiErr.message || geminiErr);
-        }
-    } else {
-        console.warn(`[AI Fallback] Gemini API Key not configured or placeholder.`);
-    }
-
-    // 4. Google Gemini (fourth)
-    if (geminiApiKey && geminiApiKey !== 'your-gemini-key-here') {
-        try {
-            console.log(`[AI Fallback] Attempting Google Gemini (Model: gemini-3-flash-preview)...`);
-            const geminiHistory = toGeminiHistory(messageHistory);
-
-            const response = await fetchWithTimeout(
-                `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${geminiApiKey}`,
-                {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        contents: geminiHistory,
-                        systemInstruction: {
-                            parts: [{ text: systemPrompt }]
-                        },
-                        generationConfig: {
-                            maxOutputTokens: 1500,
-                            temperature: 0.7,
-                        }
-                    })
-                },
-                TIMEOUT_MS
-            );
-
-            if (!response.ok) {
-                const errText = await response.text();
-                throw new Error(`HTTP Status ${response.status} - ${errText}`);
-            }
-
-            const data = await response.json();
-            const textReply = data.candidates?.[0]?.content?.parts?.[0]?.text;
-            if (textReply) {
-                console.log(`[AI Fallback] Google Gemini call succeeded!`);
-                return { reply: textReply, providerUsed: 'gemini' };
-            }
-            throw new Error('Gemini API returned empty candidate response content.');
-        } catch (geminiErr: any) {
-            console.error(`[AI Fallback] Gemini call failed:`, geminiErr.message || geminiErr);
-        }
-    } else {
-        console.warn(`[AI Fallback] Gemini API Key not configured or placeholder.`);
-    }
-
-    // 5. Google Gemini (fifth)
-    if (geminiApiKey && geminiApiKey !== 'your-gemini-key-here') {
-        try {
-            console.log(`[AI Fallback] Attempting Google Gemini (Model: gemini-2.5-pro)...`);
-            const geminiHistory = toGeminiHistory(messageHistory);
-
-            const response = await fetchWithTimeout(
-                `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:generateContent?key=${geminiApiKey}`,
-                {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        contents: geminiHistory,
-                        systemInstruction: {
-                            parts: [{ text: systemPrompt }]
-                        },
-                        generationConfig: {
-                            maxOutputTokens: 1500,
-                            temperature: 0.7,
-                        }
-                    })
-                },
-                TIMEOUT_MS
-            );
-
-            if (!response.ok) {
-                const errText = await response.text();
-                throw new Error(`HTTP Status ${response.status} - ${errText}`);
-            }
-
-            const data = await response.json();
-            const textReply = data.candidates?.[0]?.content?.parts?.[0]?.text;
-            if (textReply) {
-                console.log(`[AI Fallback] Google Gemini call succeeded!`);
-                return { reply: textReply, providerUsed: 'gemini' };
-            }
-            throw new Error('Gemini API returned empty candidate response content.');
-        } catch (geminiErr: any) {
-            console.error(`[AI Fallback] Gemini call failed:`, geminiErr.message || geminiErr);
         }
     } else {
         console.warn(`[AI Fallback] Gemini API Key not configured or placeholder.`);
@@ -286,7 +125,7 @@ export async function getAIResponse(
     // 2. DeepSeek (Backup 1)
     if (deepseekApiKey && deepseekApiKey !== 'your-deepseek-key-here') {
         try {
-            console.log(`[AI Fallback] Attempting DeepSeek (Model: deepseek-chat)...`);
+            console.log(`[AI Fallback] Attempting DeepSeek (Model: deepseek-v4-pro)...`);
             const deepseekHistory = toStandardHistory(messageHistory);
             const messagesPayload = [
                 { role: 'system', content: systemPrompt },
@@ -320,7 +159,7 @@ export async function getAIResponse(
             const textReply = data.choices?.[0]?.message?.content;
             if (textReply) {
                 console.log(`[AI Fallback] DeepSeek call succeeded!`);
-                return { reply: textReply, providerUsed: 'deepseek' };
+                return { reply: textReply, providerUsed: 'deepseek', modelUsed: 'deepseek-v4-pro' };
             }
             throw new Error('DeepSeek API returned empty choice content.');
         } catch (deepseekErr: any) {
@@ -364,7 +203,7 @@ export async function getAIResponse(
             const textReply = data.content?.[0]?.text;
             if (textReply) {
                 console.log(`[AI Fallback] Anthropic Claude call succeeded!`);
-                return { reply: textReply, providerUsed: 'claude' };
+                return { reply: textReply, providerUsed: 'claude', modelUsed: 'claude-haiku' };
             }
             throw new Error('Claude API returned empty content block response.');
         } catch (claudeErr: any) {
@@ -378,6 +217,7 @@ export async function getAIResponse(
     console.error(`[AI Fallback] CRITICAL FAILURE: All configured LLM providers failed or timed out.`);
     return {
         reply: "Sorry, I'm having trouble connecting right now — please try again in a moment, or reach us directly on WhatsApp at +94 76 925 9694.",
-        providerUsed: 'fallback_error'
+        providerUsed: 'fallback_error',
+        modelUsed: 'fallback_error'
     };
 }

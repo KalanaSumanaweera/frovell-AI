@@ -9,6 +9,7 @@ interface Stats {
     conversations: { today: number; week: number; month: number; total: number };
     leadsThisMonth: number;
     providers: { gemini: number; deepseek: number; claude: number };
+    geminiModels: Record<string, number>;
     topTenants: Array<{ id: string; name: string; slug: string; conversationsCount: number; leadsCount: number }>;
 }
 
@@ -69,17 +70,34 @@ export default function SuperAdminDashboard() {
             // 4. Fetch message provider breakdown
             const { data: msgs, error: msgsErr } = await supabase
                 .from('messages')
-                .select('provider_used')
+                .select('provider_used, model_used')
                 .eq('role', 'assistant');
 
             if (msgsErr) throw msgsErr;
 
             const providerStats = { gemini: 0, deepseek: 0, claude: 0 };
+            const geminiModelStats: Record<string, number> = {
+                'gemini-2.5-flash': 0,
+                'gemini-2.5-pro': 0,
+                'gemini-2.5-flash-lite': 0,
+            };
+
             msgs?.forEach(m => {
-                if (m.provider_used === 'gemini') providerStats.gemini++;
+                if (m.provider_used === 'gemini') {
+                    providerStats.gemini++;
+                    const model = m.model_used;
+                    if (model && model in geminiModelStats) {
+                        geminiModelStats[model]++;
+                    } else {
+                        geminiModelStats['gemini-3.5-flash']++; // default fallback
+                    }
+                }
                 else if (m.provider_used === 'deepseek') providerStats.deepseek++;
                 else if (m.provider_used === 'claude') providerStats.claude++;
-                else providerStats.gemini++; // fallback implicit defaults
+                else {
+                    providerStats.gemini++;
+                    geminiModelStats['gemini-3.5-flash']++;
+                }
             });
 
             // Calculate lead counts per tenant
@@ -123,6 +141,7 @@ export default function SuperAdminDashboard() {
                 conversations: convStats,
                 leadsThisMonth: leadsCount || 0,
                 providers: providerStats,
+                geminiModels: geminiModelStats,
                 topTenants
             });
 
@@ -213,11 +232,29 @@ export default function SuperAdminDashboard() {
                         {/* Gemini */}
                         <div className="space-y-1">
                             <div className="flex justify-between text-xs font-sans">
-                                <span className="text-[var(--text-2)] uppercase tracking-wide">Gemini 2.0 Flash (Primary)</span>
+                                <span className="text-[var(--text-2)] uppercase tracking-wide">Gemini Suite (Primary)</span>
                                 <span className="font-semibold text-[var(--accent)]">{pGemini}%</span>
                             </div>
                             <div className="h-1.5 w-full bg-[var(--bg-3)] rounded-full overflow-hidden">
                                 <div className="h-full bg-[var(--accent)] rounded-full" style={{ width: `${pGemini}%` }} />
+                            </div>
+
+                            {/* Nested Gemini Models Breakdown */}
+                            <div className="pl-4 pt-2 space-y-2 border-l border-[var(--border)] mt-2">
+                                {Object.entries(stats.geminiModels).map(([modelName, count]) => {
+                                    const modelPercentage = stats.providers.gemini > 0 ? Math.round((count / stats.providers.gemini) * 100) : 0;
+                                    return (
+                                        <div key={modelName} className="space-y-1">
+                                            <div className="flex justify-between text-[10px] font-sans">
+                                                <span className="text-[var(--text-3)] font-mono">{modelName}</span>
+                                                <span className="text-[var(--text-2)] font-semibold">{count} ({modelPercentage}%)</span>
+                                            </div>
+                                            <div className="h-1 w-full bg-[var(--bg-3)] rounded-full overflow-hidden">
+                                                <div className="h-full bg-[var(--accent)]/60 rounded-full" style={{ width: `${modelPercentage}%` }} />
+                                            </div>
+                                        </div>
+                                    );
+                                })}
                             </div>
                         </div>
 

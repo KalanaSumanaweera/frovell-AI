@@ -14,6 +14,7 @@ import {
     Image as ImageIcon,
     Loader2
 } from 'lucide-react';
+import { renderFormattedText } from '@/lib/ui/renderFormattedText';
 
 interface Conversation {
     id: string;
@@ -21,6 +22,7 @@ interface Conversation {
     source: string | null;
     status: string;
     message_count?: number;
+    last_message_at?: string;
 }
 
 interface Message {
@@ -28,6 +30,7 @@ interface Message {
     role: 'user' | 'assistant';
     content: string;
     created_at: string;
+    conversation_id?: string;
     provider_used?: string | null;
     has_attachment?: boolean;
 }
@@ -48,11 +51,19 @@ export default function ConversationsPage() {
 
     const fileInputRef = useRef<HTMLInputElement>(null);
     const messagesEndRef = useRef<HTMLDivElement>(null);
+    const selectedConvIdRef = useRef<string | null>(null);
 
+    // Sync selectedConvId to ref so realtime listener can access it without resetting subscription
+    useEffect(() => {
+        selectedConvIdRef.current = selectedConvId;
+    }, [selectedConvId]);
+
+    // Initial load
     useEffect(() => {
         fetchConversations();
     }, []);
 
+    // Listen to changes on selectedConvId
     useEffect(() => {
         if (selectedConvId) {
             fetchMessages(selectedConvId);
@@ -66,6 +77,40 @@ export default function ConversationsPage() {
         messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }, [messages, sendingReply, uploading]);
 
+    // Realtime Postgres listener for messages table
+    useEffect(() => {
+        const channel = supabase
+            .channel('dashboard-realtime-messages')
+            .on(
+                'postgres_changes',
+                {
+                    event: 'INSERT',
+                    schema: 'public',
+                    table: 'messages'
+                },
+                (payload) => {
+                    const newMsg = payload.new as Message;
+                    const currentSelectedId = selectedConvIdRef.current;
+
+                    // If message is for the currently selected conversation, append it in real-time
+                    if (currentSelectedId && newMsg.conversation_id === currentSelectedId) {
+                        setMessages((prev) => {
+                            if (prev.some((m) => m.id === newMsg.id)) return prev;
+                            return [...prev, newMsg];
+                        });
+                    }
+
+                    // Refresh conversation list to get latest counts and bubble active conversation to the top
+                    fetchConversations();
+                }
+            )
+            .subscribe();
+
+        return () => {
+            supabase.removeChannel(channel);
+        };
+    }, []);
+
     const fetchConversations = async () => {
         setLoadingList(true);
         setErrorHeader(null);
@@ -73,26 +118,37 @@ export default function ConversationsPage() {
             // 1. Fetch conversations
             const { data: convs, error: convError } = await supabase
                 .from('conversations')
-                .select('*')
-                .order('started_at', { ascending: false });
+                .select('*');
 
             if (convError) throw convError;
 
-            // 2. Fetch message counts for each conversation
-            const listData = convs || [];
-            const updatedList = await Promise.all(
-                listData.map(async (c) => {
-                    const { count, error: countError } = await supabase
-                        .from('messages')
-                        .select('*', { count: 'exact', head: true })
-                        .eq('conversation_id', c.id);
+            // 2. Fetch all messages metadata for counts and sorting
+            const { data: msgs, error: msgsError } = await supabase
+                .from('messages')
+                .select('conversation_id, created_at');
 
-                    return {
-                        ...c,
-                        message_count: countError ? 0 : (count || 0)
-                    };
-                })
-            );
+            if (msgsError) throw msgsError;
+
+            // Calculate counts and max created_at per conversation in-memory
+            const counts: Record<string, number> = {};
+            const latestMsgTime: Record<string, string> = {};
+
+            msgs?.forEach((m) => {
+                counts[m.conversation_id] = (counts[m.conversation_id] || 0) + 1;
+                const currentTime = latestMsgTime[m.conversation_id];
+                if (!currentTime || new Date(m.created_at) > new Date(currentTime)) {
+                    latestMsgTime[m.conversation_id] = m.created_at;
+                }
+            });
+
+            const updatedList = (convs || []).map((c) => ({
+                ...c,
+                message_count: counts[c.id] || 0,
+                last_message_at: latestMsgTime[c.id] || c.started_at
+            }));
+
+            // Sort conversations by last_message_at descending (newest activity at the top)
+            updatedList.sort((a, b) => new Date(b.last_message_at).getTime() - new Date(a.last_message_at).getTime());
 
             setConversations(updatedList);
         } catch (err: any) {
@@ -274,7 +330,7 @@ export default function ConversationsPage() {
     return (
         <div className="space-y-6">
             {/* Header */}
-            <div className="flex justify-between items-center">
+            <div className="flex justify-between items-center flex-shrink-0">
                 <div>
                     <p className="overline-label">Interaction Log</p>
                     <p className="text-[var(--text-3)] text-xs mt-1">
@@ -297,9 +353,9 @@ export default function ConversationsPage() {
                 </div>
             )}
 
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch font-sans text-xs">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 flex-1 min-h-0 font-sans text-xs">
                 {/* Left Side: Conversations List */}
-                <div className="lg:col-span-4 flex flex-col h-[650px] premium-card overflow-hidden">
+                <div className="lg:col-span-4 flex flex-col h-[480px] lg:h-[calc(100vh-260px)] premium-card overflow-hidden">
                     <div className="p-4 border-b border-[var(--border)] bg-[var(--bg-2)] uppercase text-[10px] tracking-[0.14em] text-[var(--text-3)] font-semibold select-none flex justify-between items-center">
                         <span>Conversations ({conversations.length})</span>
                     </div>
@@ -346,8 +402,8 @@ export default function ConversationsPage() {
                     </div>
                 </div>
 
-                {/* Right Side: Message Thread Thread View */}
-                <div className="lg:col-span-8 flex flex-col h-[650px] premium-card overflow-hidden bg-[var(--bg-card)]">
+                {/* Right Side: Message Thread View */}
+                <div className="lg:col-span-8 flex flex-col h-[480px] lg:h-[calc(100vh-260px)] premium-card overflow-hidden bg-[var(--bg-card)]">
                     {!selectedConvId ? (
                         <div className="flex-1 flex flex-col items-center justify-center text-zinc-500 p-8 select-none">
                             <MessageSquare size={36} className="text-[var(--text-3)] mb-3 opacity-30" />
@@ -414,12 +470,12 @@ export default function ConversationsPage() {
                                                         renderAttachmentBubble(msg.content)
                                                     ) : (
                                                         <div
-                                                            className={`rounded-lg px-4 py-2.5 text-xs leading-relaxed whitespace-pre-wrap ${isAssistant
+                                                            className={`rounded-lg px-4 py-2.5 text-xs leading-relaxed ${isAssistant
                                                                 ? 'bg-[var(--bg-card)] border border-[var(--border)] text-[var(--text-2)]'
                                                                 : 'bg-[var(--accent-dim)] border border-[var(--border)] text-white'
                                                                 }`}
                                                         >
-                                                            {msg.content}
+                                                            {renderFormattedText(msg.content)}
                                                         </div>
                                                     )}
                                                 </div>
@@ -446,7 +502,7 @@ export default function ConversationsPage() {
                                     <p className="text-[10px] text-red-400 font-semibold">{uploadError}</p>
                                 )}
                                 <form onSubmit={handleSendManualReply} className="flex gap-2 items-center">
-                                    <input
+                                    {/* <input
                                         type="file"
                                         ref={fileInputRef}
                                         onChange={handleFileUpload}
@@ -462,7 +518,7 @@ export default function ConversationsPage() {
                                         title="Send file attachment"
                                     >
                                         <Paperclip className="w-4 h-4" />
-                                    </button>
+                                    </button> */}
 
                                     <input
                                         type="text"
